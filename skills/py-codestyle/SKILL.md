@@ -367,50 +367,100 @@ These rules apply globally to ALL python projects.
 
 ## Boolean & branch expressions
 
-- In any branch condition (`if`/`elif`/`while`/`assert`)
-  that combines sub-expressions with boolean
-  connectives (`and`/`or`), put each **connective on
-  its OWN line**, separate from the operand
-  expressions it joins. The operands each get their
-  own line(s) too. This keeps every clause visually
-  isolated and makes diffs that add/remove a clause
-  minimal — same spirit as the multi-line tuple rules.
-- Apply this whenever the condition has more than one
-  operand, even if it would fit on one line. A single
-  operand (`if ready:`, `while not done:`) stays
-  inline.
+- A flat chain of simple predicates using only `and` or only
+  `or` may stay compact when it fits within 69 characters.
+- In a wrapped chain, a line such as `and predicate` may contain
+  only one non-compound predicate. Never pack another `and`/`or`
+  expression onto that line. Expand a compound operand as an
+  indented parenthesized group, even when its predicates would fit
+  on one line. Do not invent groups in otherwise flat chains.
+- For mixed `and` and `or`, make the intended grouping explicit.
+  Expand nested groups vertically, not as compact expressions
+  such as `(ready and channel_open)`. Parentheses delimit compound
+  groups; do not add redundant parentheses around single predicates.
+- Prefer standalone connective lines when predicates are complex
+  or when separating the connective makes individual expressions
+  easier to navigate to, look up, replace, reorder, or extend.
+  Prefer this layout within expanded compound groups. Simple
+  wrapped predicates may keep their leading connective when that
+  preserves equally direct editing. Fitting the line limit alone
+  does not justify attaching the connective to a complex predicate.
+- Navigation/edit cost, rather than minimizing line count, guides
+  the choice. Compare representative Neovim lookup and replacement
+  operations with the same mappings, cursor-start distribution and
+  target expressions before claiming measured keystroke savings.
+  Do not assume one layout is always faster or enforce an arbitrary
+  complexity threshold without evidence.
+- Preserve evaluation order and short-circuit behavior when laying
+  out groups. Do not change semantics to achieve a preferred shape.
+- The same rules apply to `if`/`elif`/`while`/`assert`
+  conditions and booleans assigned to named locals.
 
   ```python
-  # GOOD - each operand + connective on its own line
+  # GOOD - flat, simple predicates with one connective
+  if ready and channel_open:
+      ...
+
+  # GOOD - simple wrapped predicates can share a connective line
   if (
-      grandrent is con.workspace()
-      or
-      any('wks' in mrk for mrk in grandrent.marks)
+      ready
+      and channel_open
+      and not cancelled
   ):
       ...
 
+  # GOOD - compound operand expanded for individual editing
   if (
-      rescued
+      ctx.chan is chan
+      and (
+          ctx.side == 'parent'
+          and
+          ctx._scope is not None
+      )
+      and ctx._status._remote_error is None
+      and ctx._status._outcome_is_unfinished()
+  ):
+      ...
+
+  # GOOD - complex predicates remain independently editable
+  if (
+      ctx._status._remote_error is None
       and
-      (cur_src_id := src_node.id) in con_ids
+      ctx._status._outcome_is_unfinished()
   ):
       ...
 
-  # BAD - connective jammed inline with operands
-  if rescued and (cur_src_id := src_node.id) in con_ids:
+  # GOOD - mixed connectives with explicit grouping
+  if (
+      ready
+      or
+      (
+          retry_allowed
+          and
+          channel_open
+      )
+  ):
       ...
 
-  # BAD - connective trailing an operand line
+  # BAD - mixed connectives obscure grouping
+  if ready or retry_allowed and channel_open:
+      ...
+
+  # BAD - a connective line packs multiple predicates
   if (
-      grandrent is con.workspace() or
-      any('wks' in mrk for mrk in grandrent.marks)
+      ctx.chan is chan
+      and ctx.side == 'parent' and ctx._scope is not None
+  ):
+      ...
+
+  # BAD - compact nested groups obstruct individual editing
+  if (
+      (ready and channel_open)
+      or
+      (retry_allowed and not cancelled)
   ):
       ...
   ```
-
-- The same shape applies to a boolean assigned to a
-  named local (`reset_ppt: bool = (...)`) — operands
-  and connectives each on their own line.
 
 ## Re-exports from `__init__` modules
 
