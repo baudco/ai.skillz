@@ -472,6 +472,61 @@ Do not commit, push, install global hooks or publish implicitly. The
 dialog label, corpus scope, review budget and strict delivery
 requirements remain explicit human decisions.
 
+**** TODO Measure Neovim editing cost of expression layouts
+:PROPERTIES:
+:ID: aiskillz-neovim-expression-edit-cost-20261113
+:CREATED: [2026-11-13]
+:CARRIED: 0
+:REPO: ai.skillz/
+:END:
+
+Objective: ground expression-layout preferences in real navigation and
+editing effort, supporting py-codestyle and Unslop learning profiles.
+Next action: agree a small reproducible Neovim task/fixture matrix with
+the human, using their actual mappings and editing workflow, then pilot
+the measurement before building a general benchmark framework.
+
+***** Context and proposed experiment
+The human permits short flat boolean guards inline, requires compound
+operands to expand into explicit groups, and favors standalone connective
+lines when that improves individual predicate navigation and editing.
+These are current preferences; measured keystroke/time savings are not
+yet established. Do not use line count as an editability proxy.
+
+[[file:/home/goodboy/repos/ai.skillz/skills/py-codestyle/SKILL.md::*Boolean & branch expressions][Current boolean layout contract in the main checkout]]
+[[id:aiskillz-deslop-pilot-20261026][Unslop learning and review-gate owner]]
+
+- [ ] Compare semantically equivalent layouts: short inline flat guards,
+  wrapped connective-plus-predicate lines, standalone connectives and
+  expanded compound groups. Use rejected compact/packed forms only as
+  experimental contrasts, not implied permission to adopt them.
+- [ ] Cover identifier/definition lookup, selecting and replacing one
+  predicate, adding/removing/reordering predicates, and changing a nested
+  subexpression. Preserve evaluation order in layout comparisons; use
+  independent synthetic predicates for intentional reorder operations.
+- [ ] Pin Neovim version, mappings/plugins, motions/text objects and
+  lookup tooling. Use the same target expressions and a declared paired
+  distribution of starting cursor positions outside each block. Record
+  fixtures and random seed if sampling; avoid hand-picked easy starts.
+- [ ] Define what counts as a keypress, chord, command, correction and
+  completed operation. Report logical/physical input separately where
+  relevant. Separate lookup/backend latency from input/navigation cost.
+  Distinguish scripted operation counts from observed human strategies.
+- [ ] Counterbalance layout/task order; record correctness, per-task
+  input counts, corrections and timings, with variation across starts.
+  Include realistic complex predicates and held-out examples. Do not
+  infer readability or universal editing speed from one optimal macro.
+
+***** Verification and handback
+Return fixture/task definitions, reproducible traces, environment and
+mapping profile, per-operation comparisons, uncertainty and limitations.
+Keep bulky traces private; link compact results and source fixtures.
+Propose narrowly supported language/profile rules or semantic-analysis
+heuristics, retaining a judgment fallback when evidence is inconclusive.
+This experiment informs user preferences; it does not automatically
+replace them or establish universal complexity thresholds. Do not change
+global mappings, mandatory policy or human acceptance markers implicitly.
+
 *** TODO Prepend license headers to project-owned Python
 :PROPERTIES:
 :ID: 89e286d3-fb4a-4856-af06-e4dfaf74408c
