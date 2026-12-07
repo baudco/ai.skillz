@@ -170,8 +170,19 @@ Required invocation:
 PR creation additionally requires `--base-ref <ref> --base-oid <oid>
 --head-repo <owner/name> --head-ref <ref> --head-oid <oid>`.
 
+PR creation also accepts `--draft`, which opens the PR as a draft
+instead of ready for review. Without it the PR opens ready, as
+before. The state is chosen at creation because, depending on the
+repository, a PR which opens ready has already requested its
+reviewers and started the automation which skips drafts; converting
+it afterwards takes neither back.
+
 1. Require a current human message approving the exact object kind,
-   repository, title, rendered body, digest, and create action.
+   repository, title, rendered body, digest, and create action. For a
+   PR, the approval also covers whether it opens as a draft:
+   `--draft` needs a message which says draft, and a message silent
+   on it approves a ready PR. When the message and the invocation
+   disagree, stop and ask.
 2. Recompute the body digest and refuse on mismatch.
 3. For PRs, verify the named base ref in the target repository and head ref in
    the approved head repository still resolve to the approved OIDs immediately
@@ -181,8 +192,15 @@ PR creation additionally requires `--base-ref <ref> --base-oid <oid>
    - **gh issue**: `gh issue create --repo <owner/name> --title "<title>"
       --body-file <snapshot>`
    - **gh PR**: `gh pr create --repo <owner/name> --base <base-ref> --head
-      <head-owner>:<head-ref> --title "<title>" --body-file <snapshot>`
+      <head-owner>:<head-ref> --title "<title>" --body-file <snapshot>`,
+      with `--draft` appended only when the approved invocation
+      carries it
    - **gitea**: via xonsh + `gish` xontrib
+
+   When `--draft` was approved and the selected backend cannot open
+   a draft, stop before creating. Never create a ready PR in order to
+   convert it afterwards, and never rewrite the approved title into a
+   draft marker.
 5. Write response to `<backend>/<repository>/<kind>/<num>.md` using the
    number assigned by the remote.
 

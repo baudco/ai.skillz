@@ -35,6 +35,9 @@ gh issue create --title "..." --body "..."
 # create PR
 gh pr create --title "..." --body "..."
 
+# create PR as a draft (/gish create ... --draft)
+gh pr create --draft --title "..." --body "..."
+
 # list issues
 gh issue list --json number,title --limit 50
 
@@ -68,7 +71,8 @@ gh api repos/<owner>/<repo>/pulls/<num>/reviews \
 
 **Capabilities**:
 - issues: view, create, edit body
-- PRs: create and edit body
+- PRs: create and edit body; no draft creation, so
+  `/gish create ... --draft` stops
 - reviews: publish reviews and read normalized inline comments
 
 **Sync mechanism**:
