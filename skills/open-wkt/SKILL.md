@@ -5,7 +5,7 @@ description: >
   ephemeral work. Manages lifecycle from creation
   through teardown with optional fixturization.
 compatibility: >
-  Requires git CLI. Optional: uv for venv
+  Requires git CLI. Optional: uv, pnpm or npm for
   fixturization.
 metadata:
   author: goodboy
@@ -68,11 +68,10 @@ harness-named aliases such as `claude_wkts` or store worktrees beneath
   discovery and creation.
 
 - **`--fixturize`** (optional, default: false): when
-  set, run `UV_PROJECT_ENVIRONMENT=.venv uv sync`
-  inside the worktree to create a local venv so
-  tests/tooling work in isolation. The venv dir name
-  (`.venv`) avoids collision with the main repo's
-  venv (which may use a custom name like `py313/`).
+  set, install the worktree's own dependencies so
+  tests/tooling work in isolation. The project files
+  at the worktree root select what runs; see
+  "Fixturize" in the creation protocol.
 
 - **`--notify-on-teardown`** (optional, default:
   true): when the worktree is closed via `/close-wkt`,
@@ -203,11 +202,45 @@ harness-named aliases such as `claude_wkts` or store worktrees beneath
    copy authentication files. The worktree protocol above is shared
    and does not require a harness-specific opener.
 
-8. **Fixturize** (if requested):
-   ```sh
-   cd <repo-root>/wkts/<name>
-   UV_PROJECT_ENVIRONMENT=.venv uv sync
-   ```
+8. **Fixturize** (if requested): from `<repo-root>/wkts/<name>`,
+   run the command of every row whose file exists at the worktree
+   root, in this order and within the rules below:
+
+   | File at the worktree root | Command |
+   |---|---|
+   | `pyproject.toml` | `UV_PROJECT_ENVIRONMENT=.venv uv sync` |
+   | `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` |
+   | `package-lock.json` | `npm ci` |
+
+   - The venv dir name (`.venv`) avoids collision with the main
+     repo's venv (which may use a custom name like `py313/`).
+   - The Node commands install what the lockfile pins and refuse
+     to rewrite it. Do not replace them with `pnpm install` or
+     `npm install`.
+   - A repository may match the Python row and a Node row (a Python
+     service with Node tooling): run both. At most one Node row
+     runs.
+   - `packageManager` in `package.json`, when present, selects the
+     Node row: the name before `@` must be `pnpm` or `npm`, and the
+     lockfile of that row must exist. The version after `@` is not
+     checked. Any other value (another tool, a row without its
+     lockfile, or text which is not `<name>@<version>`) skips the
+     Node install and is reported; never fall back to the other
+     row.
+   - Without `packageManager`, one Node lockfile selects its row.
+     Two skip the Node install and are reported as ambiguous.
+   - When a command's tool is not on `PATH`, or a command fails,
+     report it with its output and continue. Never retry with other
+     flags, and never install a package manager to satisfy this
+     step.
+   - Install scripts may write files in the worktree. After the
+     last command, report what `git status --short` shows and leave
+     it as it is.
+   - When no row matches, report that nothing was installed. Other
+     ecosystems and lockfiles (`yarn.lock`, `bun.lock`) are not
+     covered yet.
+   - Inspect only the worktree root. A workspace is installed from
+     its root lockfile; nested projects are not searched.
 
 9. **Switch working directory** to the worktree.
 

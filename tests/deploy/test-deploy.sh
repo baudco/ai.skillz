@@ -2051,6 +2051,14 @@ test_commit_plan_contract() {
     assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
         'fixed active-task'
     assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
+        '| `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` |'
+    assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
+        '| `package-lock.json` | `npm ci` |'
+    assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
+        'never install a package manager to satisfy this'
+    assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
+        'never fall back to the other'
+    assert_file_contains "$ROOT/skills/open-wkt/SKILL.md" \
         'classify the new worktree as'
     assert_file_contains "$ROOT/skills/commit-msg/SKILL.md" \
         'provider-neutral `/commit-plan` skill'
