@@ -2143,6 +2143,94 @@ test_commit_plan_contract() {
     pass 'commit-plan composes with commit-msg and run-tests safely'
 }
 
+test_wkt_guard_ref_contract() {
+    # The skills only document these commands, so assert the text and
+    # then run the same forms against a fixture repository.
+    local guarded
+    for guarded in open-wkt close-wkt; do
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            "git update-ref refs/ai-skillz/wkt-guards/<name> <record-oid> ''"
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            '  <new-record-oid> <old-record-oid>'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            'git update-ref -d refs/ai-skillz/wkt-guards/<name> <record-oid>'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            'Never remove a guard with `rm`'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            'acquire, check that none exists for `<name>`'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            'ls -d <common-git-dir>/ai-skillz-wkt-locks/<name>.guard'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            'git cat-file blob <record-oid>'
+        assert_file_contains "$ROOT/skills/$guarded/SKILL.md" \
+            ' "acquisition": "<acquisition-id>"}'
+    done
+    new_repo wkt-guard-refs
+    local ref=refs/ai-skillz/wkt-guards/example
+    local linked="$REPO/wkts/example" first rival moved held
+    local same early late
+    git -C "$REPO" worktree add -q "$linked" -b wkt/example
+    assert_eq \
+        "$(git -C "$linked" rev-parse --path-format=absolute \
+            --git-common-dir)" \
+        "$(git -C "$REPO" rev-parse --absolute-git-dir)"
+    first="$(printf '{"owner": "a", "phase": "creating"}\n' \
+        | git -C "$REPO" hash-object -w --stdin)"
+    rival="$(printf '{"owner": "b", "phase": "creating"}\n' \
+        | git -C "$REPO" hash-object -w --stdin)"
+    moved="$(printf '{"owner": "a", "phase": "removing"}\n' \
+        | git -C "$linked" hash-object -w --stdin)"
+    git -C "$REPO" update-ref "$ref" "$first" ''
+    assert_fails git -C "$REPO" update-ref "$ref" "$rival" ''
+    assert_fails git -C "$linked" update-ref "$ref" "$rival" ''
+    held="$(git -C "$linked" rev-parse --verify "$ref")"
+    assert_eq "$held" "$first"
+    assert_eq "$(git -C "$linked" cat-file blob "$held")" \
+        '{"owner": "a", "phase": "creating"}'
+    git -C "$linked" update-ref "$ref" "$moved" "$first"
+    assert_fails git -C "$REPO" update-ref "$ref" "$rival" "$first"
+    assert_fails git -C "$REPO" update-ref -d "$ref" "$first"
+    git -C "$REPO" worktree remove "$linked"
+    git -C "$REPO" pack-refs --all
+    assert_eq "$(git -C "$REPO" rev-parse --verify "$ref")" "$moved"
+    assert_eq "$(git -C "$REPO" cat-file blob "$ref")" \
+        '{"owner": "a", "phase": "removing"}'
+    assert_eq "$(git -C "$REPO" log --all --format=%s)" fixture
+    git -C "$REPO" update-ref -d "$ref" "$moved"
+    assert_eq "$(git -C "$REPO" for-each-ref refs/ai-skillz/)" ''
+    git -C "$REPO" update-ref "$ref" "$rival" ''
+    git -C "$REPO" update-ref -d "$ref" "$rival"
+    # A release, then a new acquire by the same owner in the same phase
+    # and second. Identical records share one OID, so a late release
+    # from the first acquire would remove the second guard.
+    same='{"owner": "a", "phase": "creating", "acquired": "T"'
+    early="$(printf '%s}\n' "$same" \
+        | git -C "$REPO" hash-object -w --stdin)"
+    late="$(printf '%s}\n' "$same" \
+        | git -C "$REPO" hash-object -w --stdin)"
+    assert_eq "$early" "$late"
+    git -C "$REPO" update-ref "$ref" "$early" ''
+    git -C "$REPO" update-ref -d "$ref" "$early"
+    git -C "$REPO" update-ref "$ref" "$late" ''
+    git -C "$REPO" update-ref -d "$ref" "$early"
+    assert_fails git -C "$REPO" rev-parse --verify -q "$ref"
+    # The acquisition id keeps the two records apart: the late release
+    # is refused and the second guard stays held.
+    early="$(printf '%s, "acquisition": "one"}\n' "$same" \
+        | git -C "$REPO" hash-object -w --stdin)"
+    late="$(printf '%s, "acquisition": "two"}\n' "$same" \
+        | git -C "$REPO" hash-object -w --stdin)"
+    git -C "$REPO" update-ref "$ref" "$early" ''
+    git -C "$REPO" update-ref -d "$ref" "$early"
+    git -C "$REPO" update-ref "$ref" "$late" ''
+    assert_fails git -C "$REPO" update-ref -d "$ref" "$early"
+    assert_eq "$(git -C "$REPO" rev-parse --verify "$ref")" "$late"
+    git -C "$REPO" update-ref -d "$ref" "$late"
+    git -C "$REPO" fsck --no-dangling >/dev/null 2>&1 \
+        || fail 'guard refs left the fixture repository inconsistent'
+    pass 'worktree guard refs acquire once, compare-and-swap, and release'
+}
+
 test_opencode_debug_if_available() {
     if ! command -v opencode >/dev/null 2>&1; then
         pass 'OpenCode debug validation skipped (opencode unavailable)'
@@ -2216,6 +2304,7 @@ test_deployment_validator_failures
 test_all_templates_invalid_args_and_idempotence
 test_code_review_contract_assets
 test_commit_plan_contract
+test_wkt_guard_ref_contract
 test_opencode_cleaning_contract
 test_opencode_command_adapter_contracts
 test_opencode_debug_if_available

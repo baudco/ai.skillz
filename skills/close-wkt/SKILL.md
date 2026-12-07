@@ -17,6 +17,7 @@ allowed-tools:
   - Bash(ls *)
   - Bash(mkdir *)
   - Bash(date *)
+  - Bash(uuidgen *)
   - Bash(cat *)
   - Read
   - Glob
@@ -61,8 +62,8 @@ Close a worktree previously opened via `/open-wkt`.
 ## Protocol
 
 **Interrupted-teardown recovery runs first.** When the current prompt includes
-`--recover-guard <token>`, resolve the common Git directory from the main
-repository and read the matching guard before requiring a registered worktree
+`--recover-guard <token>`, read the matching guard ref (see "Guard refs")
+before requiring a registered worktree
 or private worktree Git directory. Validate the guard's recorded name,
 canonical path, branch, owner, and phase. If the worktree is already
 unregistered, verify the recorded path is absent or inventory any surviving
@@ -90,13 +91,15 @@ root. The resulting main root owns the canonical `wkts/` parent.
    branch, notify preference, etc.). Resolve the private Git directory from
    the exact registered worktree path; do not use a literal `.git/` path.
 
-2. **Acquire the teardown guard and verify ownership**: atomically create
-   `<common-git-dir>/ai-skillz-wkt-locks/<name>.guard`, outside every worktree,
+2. **Acquire the teardown guard and verify ownership**: after the check
+   for a guard directory of an earlier version, atomically acquire
+   the guard ref `refs/ai-skillz/wkt-guards/<name>`, outside every worktree,
    and hold it through inventory, worktree removal, branch handling, and the
-   final report. Write the owner token and current teardown phase inside the
-   guard together with the canonical worktree path, branch, and the lifecycle
+   final report. Write the owner token and current teardown phase in its
+   record together with the canonical worktree path, branch, and the lifecycle
    fields needed after Git removes the private worktree directory. Update this
-   recovery snapshot to `removing`, then `removed`, around worktree removal. If
+   recovery snapshot to `removing`, then `removed`, around worktree removal,
+   each time against the record OID it replaces. If
    acquisition fails, inspect that record and stop unless the current
    prompt explicitly names `--recover-guard <token>`; age alone does not
    authorize resuming or removing it. While holding it, read
@@ -149,13 +152,83 @@ root. The resulting main root owns the canonical `wkts/` parent.
 
 7. **Report and release**: print a terse summary of what was
    cleaned up (branch deleted? commits preserved?
-   changes lost?), then remove the common-dir teardown guard. On a handled
+   changes lost?), then release the teardown guard. On a handled
    command failure, inspect and record the resulting phase. Release the guard
    when no destructive command remains active and the worktree is still
    safely owned; otherwise preserve it and report the exact token and phase
    needed for an explicit `--recover-guard` request. Never leave an
    unidentifiable guard or remove one merely because a branch deletion was
    refused.
+
+## Guard refs
+
+The teardown guard is the same Git ref `/open-wkt` uses,
+`refs/ai-skillz/wkt-guards/<name>`, pointing to a blob which holds the
+guard record as JSON. It works from the main checkout and from any
+linked worktree, and it survives the removal of the worktree. Git
+makes every transition atomic, and the agent never runs `rm` on a
+guard:
+
+```sh
+# earlier-version check: stop when the second command finds a
+# guard directory; continue when it finds none
+git rev-parse --path-format=absolute --git-common-dir
+ls -d <common-git-dir>/ai-skillz-wkt-locks/<name>.guard
+
+# a fresh <acquisition-id>, once per acquire; either command works
+uuidgen
+cat /proc/sys/kernel/random/uuid
+
+# write a record, adding the lifecycle fields of step 2;
+# prints its <record-oid>
+git hash-object -w --stdin <<'EOF'
+{"name": "<name>", "owner": "<owner-token>", "phase": "<phase>",
+ "path": "<canonical-path>", "branch": "<managed-branch>",
+ "acquired": "<ISO-8601 timestamp>",
+ "acquisition": "<acquisition-id>"}
+EOF
+
+# acquire: succeeds only when no guard exists for <name>
+git update-ref refs/ai-skillz/wkt-guards/<name> <record-oid> ''
+
+# inspect: resolve the current <record-oid>, which fails when no
+# guard exists, then read that blob
+git rev-parse --verify refs/ai-skillz/wkt-guards/<name>
+git cat-file blob <record-oid>
+
+# update: succeeds only when the guard still holds <old-record-oid>
+git update-ref refs/ai-skillz/wkt-guards/<name> \
+  <new-record-oid> <old-record-oid>
+
+# release: succeeds only when the guard still holds <record-oid>
+git update-ref -d refs/ai-skillz/wkt-guards/<name> <record-oid>
+```
+
+- A refused command means the guard exists or changed underneath.
+  Inspect it and stop as the protocol says. Never retry without the
+  expected OID.
+- "Release an unchanged guard" means releasing against the
+  `<record-oid>` this session wrote, or under `--recover-guard` the
+  one it read; Git refuses when the guard holds another.
+- Never remove a guard with `rm`, by editing `packed-refs`, or with
+  `git update-ref -d` lacking the expected OID.
+- Record blobs which no guard points at are unreachable; Git prunes
+  them on its own schedule.
+- Read a record only through the `<record-oid>` just resolved,
+  never through the ref name: the ref may change between the two
+  commands, and the next update or release must name the OID which
+  was read.
+- Every acquire gets a fresh random `<acquisition-id>`, such as a
+  UUID, independent of the owner token. Updates of that guard keep
+  it, and its timestamp. Without it two acquisitions by one owner in
+  the same phase and second share a record OID, and a late command of
+  the earlier one would succeed against the later one.
+- Earlier versions kept the guard as a directory,
+  `<common-git-dir>/ai-skillz-wkt-locks/<name>.guard`. Before every
+  acquire, check that none exists for `<name>`. One which exists
+  still guards that name: list it, print any record inside and stop,
+  also under `--recover-guard`. Its removal is a separate explicit
+  user action, after the same inspection `--recover-guard` requires.
 
 ## Edge cases
 

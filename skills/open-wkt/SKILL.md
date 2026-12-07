@@ -20,6 +20,7 @@ allowed-tools:
   - Bash(chmod *)
   - Bash(rm *)
   - Bash(date *)
+  - Bash(uuidgen *)
   - Bash(cat *)
   - Read
   - Write
@@ -123,10 +124,11 @@ harness-named aliases such as `claude_wkts` or store worktrees beneath
    `<repo-root>/.claude/wkts/<name>`. If registered, stop and require the exact
    `/open-wkt <name> --migrate-legacy` request regardless of its branch name.
 
-3. **Acquire the creation guard**: resolve the common Git directory, create
-   its shared lock parent with `mkdir -p <common-git-dir>/ai-skillz-wkt-locks`,
-   then atomically create `<name>.guard`. Write the owner token and `creating`
-   phase inside it. Do this before creating a branch or worktree. If the guard
+3. **Acquire the creation guard**: first run the check of "Guard
+   refs" for a guard directory of an earlier version. Then write a
+   guard record holding the owner token and the `creating` phase, and
+   atomically acquire the guard ref of `<name>` with it. Do this before
+   creating a branch or worktree. If the guard
    exists, stop and report its owner/phase. Recovery requires an explicit
    current-prompt `--recover-guard <token>` after inspecting whether the branch,
    worktree, and owner record were partially created; age alone is insufficient.
@@ -160,7 +162,7 @@ harness-named aliases such as `claude_wkts` or store worktrees beneath
 6. **Finalize worktree ownership atomically**:
    Derive a stable owner token from the current provider, session, and agent
    identity. Do not use a generic value such as `active`. Serialize every
-   initial creation already holds the common-dir guard from step 3. Require
+   initial creation already holds the guard ref from step 3. Require
    `<worktree-git-dir>/ai-skillz-wkt/owner.json` to be absent, then write the
    exact owner token,
    provider, session, agent, and acquisition timestamp. Release the guard only
@@ -169,7 +171,7 @@ harness-named aliases such as `claude_wkts` or store worktrees beneath
    preserve it with the recovery token and phase.
 
    Takeover requires `--takeover` in an explicit current-prompt request. Show
-   the prior owner and age first. Acquire the common-dir guard, re-read the
+   the prior owner and age first. Acquire the guard ref, re-read the
    owner, and stop if it differs from the owner the human authorized replacing.
    Only then replace the private Git-dir `owner.json` before releasing the
    guard.
@@ -244,8 +246,9 @@ request for the exact name.
 2. Verify the legacy private-Git-dir metadata and exact owner token. A
    different or missing owner requires the normal explicit takeover/recovery
    contract before migration.
-3. Acquire the common-Git-dir `<name>.guard`, re-read registration and owner,
-   and record phase `migrating`, old path, new path, branch, and owner.
+3. Acquire the guard ref of `<name>`, re-read registration and owner,
+   and record phase `migrating`, old path, new path, branch, and owner in
+   its record.
 4. Run `git worktree move <legacy-absolute-path> <new-absolute-path>` while
    holding the guard. Verify registration, metadata, index, HEAD, and status at
    the new path.
@@ -270,6 +273,76 @@ report that no move completed and release the unchanged guard. If both or
 neither path is registered, stop and preserve the guard with an exact state
 report; rollback or filesystem deletion requires a separate explicit request.
 
+## Guard refs
+
+The guard of a worktree name is one Git ref,
+`refs/ai-skillz/wkt-guards/<name>`, pointing to a blob which holds the
+guard record: JSON with the owner token, the phase, and the fields
+the holding protocol names. `/open-wkt` and `/close-wkt` share it.
+Refs outside `refs/worktree/` belong to the whole repository, so the
+same commands work from the main checkout and from any linked
+worktree. Git makes every transition atomic, and the agent never
+runs `rm` on a guard:
+
+```sh
+# earlier-version check: stop when the second command finds a
+# guard directory; continue when it finds none
+git rev-parse --path-format=absolute --git-common-dir
+ls -d <common-git-dir>/ai-skillz-wkt-locks/<name>.guard
+
+# a fresh <acquisition-id>, once per acquire; either command works
+uuidgen
+cat /proc/sys/kernel/random/uuid
+
+# write a record; prints its <record-oid>
+git hash-object -w --stdin <<'EOF'
+{"name": "<name>", "owner": "<owner-token>", "phase": "<phase>",
+ "acquired": "<ISO-8601 timestamp>",
+ "acquisition": "<acquisition-id>"}
+EOF
+
+# acquire: succeeds only when no guard exists for <name>
+git update-ref refs/ai-skillz/wkt-guards/<name> <record-oid> ''
+
+# inspect: resolve the current <record-oid>, which fails when no
+# guard exists, then read that blob
+git rev-parse --verify refs/ai-skillz/wkt-guards/<name>
+git cat-file blob <record-oid>
+
+# update: succeeds only when the guard still holds <old-record-oid>
+git update-ref refs/ai-skillz/wkt-guards/<name> \
+  <new-record-oid> <old-record-oid>
+
+# release: succeeds only when the guard still holds <record-oid>
+git update-ref -d refs/ai-skillz/wkt-guards/<name> <record-oid>
+```
+
+- A refused command means the guard exists or changed underneath.
+  Inspect it and stop as the protocol says. Never retry without the
+  expected OID.
+- "Release an unchanged guard" means releasing against the
+  `<record-oid>` this session wrote, or under `--recover-guard` the
+  one it read; Git refuses when the guard holds another.
+- Never remove a guard with `rm`, by editing `packed-refs`, or with
+  `git update-ref -d` lacking the expected OID.
+- Record blobs which no guard points at are unreachable; Git prunes
+  them on its own schedule.
+- Read a record only through the `<record-oid>` just resolved,
+  never through the ref name: the ref may change between the two
+  commands, and the next update or release must name the OID which
+  was read.
+- Every acquire gets a fresh random `<acquisition-id>`, such as a
+  UUID, independent of the owner token. Updates of that guard keep
+  it, and its timestamp. Without it two acquisitions by one owner in
+  the same phase and second share a record OID, and a late command of
+  the earlier one would succeed against the later one.
+- Earlier versions kept the guard as a directory,
+  `<common-git-dir>/ai-skillz-wkt-locks/<name>.guard`. Before every
+  acquire, check that none exists for `<name>`. One which exists
+  still guards that name: list it, print any record inside and stop,
+  also under `--recover-guard`. Its removal is a separate explicit
+  user action, after the same inspection `--recover-guard` requires.
+
 ## Listing worktrees
 
 `/open-wkt --list` (or `/ls-wkts` alias):
@@ -293,7 +366,7 @@ When a `Task` agent needs an isolated worktree:
 2. Spawns the subagent with cwd set to the worktree.
 3. On subagent completion, calls `/close-wkt <name>`.
 
-The common-dir guard and private Git-dir owner record prevent concurrent
+The guard ref and private Git-dir owner record prevent concurrent
 mutation without dirtying the worktree. Pass the same owner token to
 `/close-wkt`; a different session must request an explicit takeover before
 teardown.
@@ -312,9 +385,9 @@ teardown.
 ```
 
 Each linked worktree's private Git directory contains
-`ai-skillz-wkt/meta.json` and `ai-skillz-wkt/owner.json`. The repository common
-Git directory contains only short-lived `ai-skillz-wkt-locks/*.guard`
-directories.
+`ai-skillz-wkt/meta.json` and `ai-skillz-wkt/owner.json`. The repository
+itself holds only short-lived guard refs under
+`refs/ai-skillz/wkt-guards/`.
 
 ## .gitignore entries
 
