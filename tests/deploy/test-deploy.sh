@@ -1776,6 +1776,10 @@ test_code_review_contract_assets() {
         'Bind approval to that digest'
     assert_file_contains "$ROOT/skills/gish/SKILL.md" \
         'review-post <backend> <num>'
+    assert_file_contains "$ROOT/skills/gish/SKILL.md" \
+        'approval also covers whether it opens as a draft'
+    assert_file_contains "$ROOT/skills/gish/SKILL.md" \
+        'Never create a ready PR in order to'
     assert_file_contains \
         "$ROOT/skills/gish/references/review-publication.md" \
         '--raw-field event=COMMENT'
