@@ -1150,6 +1150,373 @@ demo results, rollout instructions and remaining gaps. Preserve existing
 configuration, sessions, indexes, task markers and unrelated work. This
 intake does not claim Pi support is already implemented or deployed.
 
+**** TODO Extract reusable native Pi reader core for ai.skillz and ai.reply
+:PROPERTIES:
+:ID: aiskillz-pi-reader-core-reuse-20261113
+:CREATED: [2026-11-13]
+:CARRIED: 0
+:REPO: ai.skillz/
+:END:
+
+Objective: share native Pi source/format machinery through a focused
+=aiskillz= library boundary without changing editor attachment, saved
+history, exact-dialog identity or the now-working startup behavior.
+The human explicitly requested this detailed follow-up after manually
+confirming the inspection/autoselect latency improvement.
+
+Next action: after the working Pi integration and its Python style
+cleanup are checkpointed, read both reader implementations and establish
+the caller workflow, public records, failure policy and distribution
+contract before extracting helpers. Reading this task is not authority
+to implement, install, deploy, alter Git history or accept task states.
+
+***** Context and source evidence
+The current ai.reply helper combines runtime inspection, one configured
+store header audit, one selected transcript parse and latest persisted
+reply preparation in one Python process. Standalone inspection reads no
+bodies. Manual selection uses the same preparation without inspection;
+history retains its complete projection. Do not reintroduce three
+helpers, repeated whole-store parsing or persistent identity caches.
+
+=aiskillz.dialogs._pi.pi_sessions()= already owns native metadata
+listing for CLI discovery/resume. ai.reply separately owns header and
+source validation plus persisted-branch reply reconstruction. These are
+overlapping operations, not interchangeable public contracts.
+
+Current source entry points, to re-resolve against checkpoint commits:
+- [[file:/home/goodboy/repos/ai.skillz/wkts/pi_cross_harness/aiskillz/dialogs/_pi.py::86][aiskillz metadata discovery]]
+- [[file:/home/goodboy/repos/ai.reply/wkts/pi_dialog_inspection/python/ai_reply_pi.py::911][ai.reply header audit and selected-body preparation]]
+- [[file:/home/goodboy/repos/ai.reply/wkts/pi_dialog_inspection/python/ai_reply_pi_inspect.py::363][runtime/source inspection boundary]]
+- [[id:aiskillz-pi-harness-support-20261110][originating cross-repository Pi coordination task]]
+
+Evidence: read-only live-store samples reduced helper-side preparation
+from approximately 345 ms across three commands to 80 ms combined,
+excluding Neovim startup. A separate same-input synthetic benchmark
+used 24 files/26,442,998 bytes and five samples: the old two-stage manual
+metadata/history path took median 199.77 ms and 48 body parses; combined
+preparation took 36.95 ms and one body parse. These are observations,
+not portable latency guarantees or post-rebase certification.
+
+***** Candidate library boundary
+- [ ] Specify reusable native-header decoding and supported-format
+  validation, explicit root/layout handling, canonical source records,
+  duplicate-ID auditing and persisted transcript projection.
+- [ ] Define concrete source and projection records: exact native ID,
+  configured root/layout, canonical file and saved cwd; metadata/title,
+  complete visible history and latest persisted reply group as distinct
+  requested results. Keep entry IDs distinct from session IDs.
+- [ ] Keep Neovim buffer ownership, human override/chooser policy,
+  reference markers, write hooks and editor presentation in ai.reply.
+- [ ] Keep guarded Pi SDK observations, publisher lifecycle and socket
+  advertisement in the Pi extension. Kernel/process proof is not a
+  property of a persisted native transcript or reusable header parser.
+- [ ] Preserve the producer's identity-only protocol. This extraction
+  must not silently add history/stream content to the socket service.
+
+***** Decisions and concerns to settle
+- [ ] Reconcile error policy explicitly: library metadata discovery
+  tolerates corrupt events; ai.reply selected history rejects corrupt
+  records/ancestry except an incomplete final append. Do not silently
+  weaken either caller by adopting one generic best-effort parser.
+- [ ] Decide incomplete header-audit policy separately from detecting
+  known duplicates. Count duplicate IDs before version/cwd eligibility;
+  an unreadable header is not evidence of uniqueness. Link any earlier
+  accepted policy decision from the Pi follow-up review.
+- [ ] Choose distribution/dependency and supported-Python policy before
+  importing =aiskillz= from the standalone ai.reply helper. Avoid eager
+  Xonsh, Modden, credentials or harness initialization on native reads.
+  Do not add permanent duplicate-reader fallbacks without a consumer
+  requirement and explicit ownership of their compatibility contract.
+- [ ] Preserve point-in-time semantics: runtime metadata is not proof
+  of original draft launch, executable benignness, continuous freshness
+  or the live viewed branch. Filesystem checks are not an atomic lease.
+- [ ] Keep worktree-root callback ownership fixes, audit policy changes,
+  timeouts and compatibility/UX reviews separately scoped. Extraction
+  must not obscure their review or manufacture a resolved disposition.
+
+***** Execution
+- [ ] Inventory both readers and their callers, return shapes, metadata
+  naming/mtime semantics, malformed-input handling and native version
+  support. Record differences before selecting a shared primitive.
+- [ ] Apply the current layered-design and Python authoring contracts;
+  explain the outside-in operations before adding library machinery.
+- [ ] Propose the smallest reusable API and dependency direction, then
+  migrate one consumer at a time in independently reviewable commits.
+  Retain behavior-preserving tests and avoid speculative framework work.
+- [ ] Keep JS ports, parent-Xonsh services, warm daemons, Git-library
+  migration and live-reply preview out of this extraction. Coordinate
+  Git-library questions with the existing Dulwich qualification task:
+  [[id:aiskillz-dulwich-qualification-20261025][Dulwich qualification]].
+
+***** Verification
+- [ ] Compare old/new outputs for v1 linear and v2/v3 branched sessions,
+  abandoned branches, compaction originals, renamed/fallback titles,
+  legacy turn IDs and the latest existing multi-message reply group.
+- [ ] Cover bucketed/flat stores, containment and symlink aliases,
+  duplicate headers including ineligible versions/cwds, unreadable and
+  corrupt inputs, incomplete appends and selected-source replacement.
+- [ ] Preserve exact-ID/file/cwd checks, fresh audits on each operation,
+  one healthy preparation process, no diagnostic body reads and one
+  selected body read. Listing/title semantics may need other bodies;
+  do not misrepresent that path as header-only.
+- [ ] Re-run affected library/CLI and ai.reply tests against the exact
+  checkpoint boundary. Include actual normal Neovim TUI/core and
+  headless interoperability where inspection/attachment is touched.
+- [ ] Benchmark the same synthetic input and interpreter before/after;
+  distinguish import, audit, body projection and full-editor timings.
+  Do not print real transcript content, launch models or mutate history.
+
+***** Expected handback
+Return the proposed public contract and dependency decision, a caller
+migration map, policy differences and their explicit dispositions,
+source-reviewed Python changes, exact test/benchmark evidence, small
+commit boundaries and unresolved risks to this task and its parent.
+Implementation/tests/commits do not authorize acceptance-state changes.
+
+***** TODO Review Pi reader names before extracting the shared library
+:PROPERTIES:
+:ID: aiskillz-pi-reader-naming-review-20261114
+:CREATED: [2026-11-14]
+:CARRIED: 0
+:REPO: ai.skillz/
+:TAKEN_APPEND_OP: pi-reader-naming-20261114-commit-checkpoint
+:TAKEN_APPEND_REQUEST: e532a6872ccc907b3f6cab45a3db4655fa83866a60c44fd820384dd1a6bc421a
+:END:
+
+Objective: have the human scrutinize the concrete domain vocabulary
+before moving the working Pi reader into =aiskillz=. The current names
+are acceptable for the first checkpoint, not accepted as the eventual
+shared-library API. Do not infer an acceptance-state transition.
+
+Next action: inspect =python/ai_reply_pi.py= in ai.reply in particular,
+starting with its module glossary and record declarations:
+[[file:/home/goodboy/repos/ai.reply/wkts/pi_dialog_inspection/python/ai_reply_pi.py][Current Pi reader to review]].
+Re-resolve this checkout against the checkpoint commit before editing.
+
+Context and human concerns:
+- The human still finds some abstract names unsatisfying after the
+  documentation correction. Review purpose and vocabulary, not just
+  lint, line width or whether a type annotation exists.
+- Distinguish the user's dialog from Pi's native session spelling,
+  a running process, an on-disk file and a partial history projection.
+- Explain which user input an assistant response answers and whether
+  response/turn/group names describe messages, grouped text or an API
+  result. Persisted progress is not necessarily a final answer.
+- Make source/location/provenance explicit rather than requiring the
+  reader to guess whether source means program code or saved identity.
+  Native means Pi's format, not a second kind of dialog source.
+
+Execution and review questions:
+- [ ] Review =SelectedSource=, =SessionMetadata=, =SessionRecord=,
+  =_ReplyMetadata=, =ReplyGroup= and =DialogReference= alongside their
+  callers and actual fields. Replace abstractions only when a concrete
+  domain name communicates the operation and ownership more directly.
+- [ ] Evaluate =Store= and its session/header/preparation method names
+  as one public contract. Explain which result is a whole dialog,
+  located file, metadata view or editor reference; avoid renaming one
+  isolated type while leaving contradictory surrounding vocabulary.
+- [ ] Review =text_content()=, projection/flush explanations, imports,
+  concrete types and namespace-qualified prose against the latest
+  Python guide. Preserve relevant rationale and regression mechanisms.
+- [ ] Propose the smallest consistent naming/API change for the shared
+  library; keep editor policy, native wire names and CLI compatibility
+  decisions explicit. Do not add aliases without a real consumer need.
+
+- [ ] Do a focused documentation and helper-naming pass across the
+  Python reader/inspector and Lua provider, independently of library
+  extraction. Functional checkpoint commits =decea6d= (ai.skillz) and
+  =2e8854f= (ai.reply) do not mean the human accepted the docs quality.
+  * Inspect =python/ai_reply_pi.py= in particular, plus
+    =python/ai_reply_pi_inspect.py= and
+    =lua/ai/reply/providers/pi.lua=. Explain the user operation before
+    its machinery: diagnostic, preparation, attachment and draft save.
+  * Explain =_receive()= inputs, kernel peer checks, shared transport
+    deadline, byte limit, LF plus EOF framing, failure/redaction policy
+    and the separate filesystem validation boundary. State the reason
+    for each requirement rather than merely listing implementation.
+  * Replace =_object()= with a name expressing duplicate-JSON-key
+    rejection; document its =json.loads(object_pairs_hook=...)= role.
+    Review adjacent helpers for equally vague names and contracts.
+  * Clarify Lua selection-attempt ownership, captured source pins,
+    reentrant waits, chooser fallback and write-hook responsibilities.
+    Keep unresolved ownership/policy concerns visible; documentation
+    must not imply guarantees the implementation does not provide.
+  * Preserve behavior, protocol/CLI fields, output text and startup
+    performance. Keep any discovered behavioral fix in a separate
+    reviewed change; lint/tests alone do not prove readable docs.
+
+Verification and expected handback:
+- [ ] Return a short old-name/new-name/purpose comparison for human
+  review before broad renames. Show representative callers, not merely
+  a vocabulary list detached from use.
+- [ ] Preserve output text, grouping, native IDs, source pins, failure
+  policy and the one-process/one-selected-body performance contract.
+- [ ] Run affected tests against the exact proposed boundary and link
+  the result to the parent library-extraction task. Keep naming changes
+  independently reviewable from behavior, policy and dependency work.
+**** TODO Open the native Pi transcript jump in ai.reply
+:PROPERTIES:
+:ID: aiskillz-pi-native-message-jump-20261208
+:CREATED: [2026-12-08]
+:CARRIED: 0
+:REPO: ai.reply/
+:TAKEN_APPEND_OP: aiskillz-pi-native-message-jump-20261208-plan-link
+:TAKEN_APPEND_REQUEST: c3826f4814bcb896c3b510b704080fdb91fcab55b876c4f4baa29d6af827cfc6
+:END:
+
+Objective: native Pi Ctrl-J/K → Ctrl-E opens the selected saved human
+request or assistant response group above the unchanged Neovim draft.
+Next action: pin an isolated Pi source build and prove one exact
+native jump event for restored and newly saved messages.
+
+*Context and concerns*
+- [[file:/home/goodboy/repos/ai.reply/wkts/pi_transcript_jump/ai/plans/native-pi-message-jump.md::13][Implementation plan and verification gates]]
+- The existing native jump knows a rendered OSC 133 row; it does not
+  know the message ID. Live components need the ID from the actual
+  post-append path; taking the active leaf at =message_end= is wrong.
+- Existing ai.reply consumer and ai.skillz publisher trial worktrees
+  prove a supplied ID pair. Keep them as reference; no picker UX,
+  private-renderer text matching or branch switching for this path.
+- [[https://github.com/earendil-works/pi/issues/11847][Related upstream API discussion]], not a rollout dependency.
+
+*Execution*
+- [ ] In Pi, associate current-layout jump stops with saved entry IDs.
+  Emit a notification after a real native jump and clear stale targets
+  on branch/session changes or return to live output. Preserve existing
+  stops and Ctrl-E; do not change what the shortcuts scroll to.
+- [ ] In the existing publisher, expose only verified view IDs and keep
+  v1 strict. Agree the version and consumer-first rollout separately.
+- [ ] In ai.reply, validate disk membership with one selected body read;
+  load a prior request or assistant reply group above the draft. Keep
+  quote/save stripping and highlight the related existing reply by ID.
+
+*Verification and handback*
+Use a disposable multi-screen transcript and real fullscreen PTY. Prove
+exact IDs with duplicate text and current-run persistence, no spurious
+jump on overlay/no-op, stale-target fallback, one Ctrl-E helper, correct
+Telescope row, and unchanged draft-only saves. Return the pinned patch,
+wire decision, proof and one-off launch command to this task. No deploy,
+upstream publication, or acceptance-state changes in this handoff.
+
+**** TODO Test Claude subscription providers in Pi
+:PROPERTIES:
+:ID: aiskillz-claude-subscription-in-pi-20261208
+:CREATED: [2026-12-08]
+:CARRIED: 0
+:REPO: ai.skillz/
+:TAKEN_APPEND_OP: aiskillz-claude-subscription-in-pi-20261208-intake
+:TAKEN_APPEND_REQUEST: 0b91a09c7b1d822516cc54f8e4b8ad1e8b389c5096f1eb24f4eb3948de4829ec
+:END:
+
+Objective: make Claude available through Pi as close to a built-in
+experience as policy and behavior allow. Planned extensions will
+support Pi only. Compare subscription routes before choosing a default
+or proposing a declarative integration.
+
+*Immediate next action*
+Prerequisite: the human next has access to a Claude Code subscription
+and separately authorizes an isolated trial. This intake authorizes
+tracking only: no installs, login or credential access, model calls,
+trial execution, Git commits/pushes, or deployment.
+
+- [ ] When access is available, test the two provider extensions
+  against that subscription in recommendation order: (1)
+  =pi-claude-code=, then (2) =pi-claude-bridge=. Recheck current
+  policy and billing before each trial. If a route cannot meet those
+  gates, record why it was not run; do not substitute a paid path.
+
+*Context and recommendation*
+Read-only research checked 2026-12-04; no live trials or auth checks.
+The official Claude Code CLI / Agent SDK can use a Claude plan. The
+June 15 billing change was paused; the October 7 update says plan
+sign-in for the SDK and =claude -p= draws from shared subscription
+limits, not extra allowance. Linked Console API-key usage can draw
+from API credits instead; that is not the requested route.
+
+[[https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan][Claude plan billing and SDK updates]]
+[[https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use][Authentication and credential policy]]
+[[https://code.claude.com/docs/en/authentication][Official sign-in and auth precedence]]
+
+| Order | Candidate        | Subscription path           |
+|-------+------------------+-----------------------------|
+|     1 | pi-claude-code   | Claude Code CLI stream JSON |
+|     2 | pi-claude-bridge | Claude Agent SDK / CC login |
+
+First: [[https://github.com/earendil-works/pi-claude-code][pi-claude-code]],
+the Pi maintainers' =Claude Code Subscription (Experimental)= provider.
+Research pin: =d5b5e04c314d3452d357174d16d10dda34daa2d2= (2026-11-05),
+package 0.1.0, Node >=22.19, peer Pi SDK. Pin the trial revision rather
+than moving main. Pi owns history, approvals, compaction and tools;
+Claude Code owns login and does not execute Pi tools.
+=/claude-code-status= is the diagnostic. =PI_CLAUDE_CODE_COMMAND= and
+=PI_CLAUDE_CODE_CONFIG_DIR= select the CLI and its config directory.
+The child drops =ANTHROPIC_API_KEY= and rejects inherited auth token,
+proxy and cloud-provider overrides. Verify that on the pin.
+
+Second: [[https://github.com/elidickinson/pi-claude-bridge][pi-claude-bridge]],
+a community SDK bridge (Pi >=1.5.1), with provider =claude-bridge/...=,
+not =anthropic/...=. On NixOS, select the reviewed Claude Code executable
+with =pathToClaudeCodeExecutable= rather than assuming the SDK binary
+runs. The bridge inherits its environment; exclude alternate API keys,
+auth tokens, base URLs and cloud routes. Pi must own permissions; do not
+rely on Claude Code =PreToolUse= hooks. Compaction and branch summaries
+use isolated queries. Prompt/history edits can restart the SDK session
+and lose caches; concurrent bridge processes for one session are
+unsupported. Rate-limit headers and estimates do not prove billing.
+
+*Concerns and stop conditions*
+- The first provider's loopback relay handles auth headers transiently
+  and rewrites requests, history and cache breakpoints. It does not
+  patch the CLI binary, but couples the extension to Claude Code
+  versions. See the [[https://github.com/earendil-works/pi-claude-code/blob/d5b5e04c314d3452d357174d16d10dda34daa2d2/ARCHITECTURE.md][pinned architecture]].
+  Official login is not approval of the relay. Anthropic approval is
+  unconfirmed; verify current terms and stop if policy is unresolved.
+- The first provider's overage guard observes an =isUsingOverage=
+  event and then fails unless =PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS=
+  is set. It is not a hard pre-charge guarantee. Do not enable that
+  override; have the human disable paid extra usage on the account.
+  Official docs warn that inherited credentials, profiles or cloud
+  providers can override subscription auth, especially in =-p=.
+- Third-party integrations must not collect, store or intermediate
+  Claude account credentials or offer their own subscription login.
+  Built-in Pi 1.6.1 Anthropic Pro/Max OAuth is a researched alternative,
+  not a third trial: it sends subscription OAuth directly outside
+  Claude Code using Claude CLI identity. Its availability is not
+  policy approval. Reports of [[https://github.com/earendil-works/pi/issues/12318][Team/Enterprise scope failures]]
+  and [[https://github.com/earendil-works/pi/issues/10019][subscription stream hangs]] are not local outcomes.
+
+*Execution and verification (after authorization)*
+- [ ] Pin Pi, Claude Code, and each tested extension. The research
+  observed Pi 1.6.1 in a Nix =pi-with-extensions= wrapper and =claude=
+  on the user profile PATH; Claude Code version/auth were not checked.
+  Use separate throwaway Pi/session state and review the child routing
+  and config without exposing secrets. Keep ordinary models, defaults
+  and live sessions untouched. For any later integration use the
+  [[file:/home/goodboy/repos/dotrc/dotrc/pi/default.nix][dotrc Pi wrapper]] and
+  [[file:/home/goodboy/repos/dotrc/dotrc/pi/README.md::144][locked npm dependencies and private Node PATH]],
+  not global npm or FHS workarounds.
+- [ ] Have the human use official Claude Code login and confirm plan
+  quota without reading/copying secrets. Confirm no alternate
+  provider, API-key or billing fallback and paid extra usage disabled.
+  Observe account quota before/after small bounded runs; distinguish
+  actual quota from token/list-price estimates. Stop if billing is
+  unverified or paid fallback is possible.
+- [ ] Run the same bounded cases for both: text, tool read/write and
+  Pi approvals; cancellation and mid-turn steering; resume, branching
+  and history edits; compaction and summaries; images and tool results;
+  reload and current Intercom/subagents plus available planned Pi
+  extensions. Test tool schema fidelity (including oneOf/allOf/anyOf
+  and nullable), prompt injection/history-edit handling, reminders, and
+  replays after config changes. Mark unavailable cases untested.
+- [ ] Compare cold/warm cache and quota, latency, errors, replay and
+  rollback; demonstrate isolation and no changes to normal defaults.
+
+*Expected handback*
+Return exact pins, observed billing/auth evidence without secrets,
+per-case results and limits, timing/cache/quota comparison, and a
+recommended default or no safe default. Identify any separately scoped
+dotrc integration follow-up. Keep detailed evidence outside the task
+and runtime records outside Git. No test result accepts a task.
 *** TODO Qualify dulwich for Git discovery and WKT operations
 :PROPERTIES:
 :ID: aiskillz-dulwich-qualification-20261025
