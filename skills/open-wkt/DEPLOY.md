@@ -77,7 +77,8 @@ local anchors follow updates to their source checkout.
 
 - `git` CLI
 - Deployed `/git-mgmt` skill for local existing-work discovery
-- Optional: `uv` (for `--fixturize` venv creation)
+- Optional: `uv`, `pnpm` or `npm` (for `--fixturize`, selected by
+  the project files at the worktree root)
 
 ## Companion skill
 
