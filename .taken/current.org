@@ -203,10 +203,10 @@
 Objective: reduce repeated compilation and waiting between editor-backed
 commits while preserving exact-tree validation at every boundary.
 Coordination owner: the ai.skillz PM/orchestrator receiving this handoff.
-Next action: inspect current Git state, worktree ownership and related
-work; review the executor, builder, schema, run-tests contract and native
-renderer together. Propose a concrete bounded first implementation,
-then implement and test it in an isolated follow-up worktree.
+Next action: the operator reviews the unstaged remediation with =git diff=
+while leaving the staged feature intact. After review, generate a fresh
+pinned commit plan for the approved bytes; do not resume the old plan
+expecting it to include the remediation.
 
 **** Source and scope
 [[file:/home/goodboy/repos/dotrc/ai/handoffs/ai-skillz-incremental-micro-ci-2026-10-23.md][Dotrc handoff: incremental Micro CI for compiled commit plans]]
@@ -283,6 +283,188 @@ Do not modify the published Lightning plan, its pinned artifacts or PASS
 claims. Preserve other work, existing task/checklist states and runtime
 evidence. Do not commit, push, reset or rebase without explicit human
 instruction. Implementation/test completion does not imply acceptance.
+
+**** Incremental-build review handback / 2026-12-07
+The operator paused the submitting plan at review and owns the
+checkpoint. Verified checkout: =wkt/commit_plan_incremental_builds= at
+PR18 =ce58b8366e7ce53b1c2e5efa15dbd05bc47084fb=, not a feature commit.
+The original seven-file feature patch is still staged; its full-index
+binary diff matches the pinned SHA-256:
+=1b0aff3d20f2bf619b792eb36ecb171d9be46b47d3c17b274960569489d153e8=.
+[[file:/home/goodboy/repos/ai.skillz/wkts/commit_plan_incremental_builds/skills/commit-plan/INCREMENTAL.md][Draft incremental build group contract]]
+
+Review edits are unstaged in the executor and two commit-plan test
+modules. They name and type the build group and file record, clarify
+cache ownership, stamp/PASS ordering, diagnostics and tests, and keep
+the existing three-item JSON array format. A parseable stamp with a
+wrong-typed mode or identity now forces a cold build. The miss is
+intentional even if the outputs are sound: the current clone cannot
+prove which source bytes built them. The reviewer added an unstaged
+comment at the reuse decision. A different string digest is not
+malformed. Invalid JSON or an unreadable stamp still stops execution.
+
+If interrupted stamp writes become an observed problem, consider
+publishing the completed stamp atomically from a same-directory temp
+file. Preserve consume-before-build and do not leave an old stamp on
+failure. This would mitigate torn JSON, not valid JSON with malformed
+records. Not implemented or requested as part of this review.
+
+The reviewer reports 117 commit-plan unit tests: 116 passed, one
+skipped; diff check passed and skill validation reported zero errors
+and four warnings. The tests covered the unstaged remediation before
+the comment addendum, not the staged-only patch or a commit. PM
+rechecked the index and diff, not the tests. No measured speedup or
+human acceptance was reported. Nothing was committed, pushed or
+deployed.
+
+*** TODO Ring a terminal bell at commit-plan attention checkpoints
+:PROPERTIES:
+:ID: 0053a54f-6e04-47f4-80fb-78b49f306c09
+:CREATED: [2026-12-06]
+:CARRIED: 0
+:REPO: ai.skillz/
+:END:
+
+Objective: make a long-running interactive /commit-plan announce when
+it stops, needs review/input or finishes, so the user need not watch
+the console continuously. This is the near-term implementation handoff
+for the ai.skillz agent; keep the bell opt-in and off by default.
+
+**** Checkout and prerequisite
+Start in a new managed =/open-wkt commit_plan_attention_bell= under
+=~/repos/ai.skillz/wkts/=, stacked on the actual incremental-build
+commit on =wkt/commit_plan_incremental_builds=, not main or PR18 alone.
+Read the managed worktree, discovery and ownership workflow first.
+The incremental checkout is currently uncommitted atop PR18
+=ce58b8366e7ce53b1c2e5efa15dbd05bc47084fb=. Verify it again before
+creating the child. A branch at that HEAD alone does not contain the
+feature. If the checkpoint is still absent, inspect/design and tell
+the operator it needs a commit; do not commit their patch, copy/stash
+its dirty diff into the child, or change either parent. Pin the exact
+committed parent when available. Land after PR18 and incremental builds.
+2026-12-07: read-only executor/renderer inspection only; no bell
+worktree or feature commit found. The operator owns the parent review
+checkpoint. Keep this follow-up blocked on the exact feature commit.
+Parent task: [[id:aiskillz-incremental-micro-ci-20261023][incremental Micro CI]].
+
+**** Behavior and implementation
+- Both shells use the shared executor (=plan-exec.py=). Emit at one
+  semantic notification seam rather than parsing rendered strings
+  or duplicating BEL in shell/provider adapters. Preparation invokes
+  the same preflight as execution; distinguish the caller's intent
+  before sending a preflight alert.
+- Prefer one execution-only opt-in, e.g. an environment toggle
+  =AI_SKILLZ_COMMIT_PLAN_BELL=1= accepted by existing Xonsh/Bash
+  command blocks, without rebuilding pinned plans or changing their
+  schema. If choosing that knob, don't leak it into child env/build
+  fingerprints. Document how to enable it with both shells. Keep
+  the source of truth in the canonical skill.
+- Ring once after failure diagnostics for a stopped execution:
+  staging/preconditions, structural/project checks or resolution,
+  review/editor/hook, publication or verification. Also consider a
+  failing final preflight in rendered execution using the same policy;
+  don't announce failure from inspection/render or preparation-internal
+  preflight. Treat an explicit user interrupt intentionally; don't
+  convert it into a failed-check notification or change its exit code.
+- Ring just before review when it can wait for the human, including
+  no-pager confirmation, and before a standalone editor prompt that
+  would otherwise go unnoticed. Don't double-ring adjacent handoffs
+  with no opportunity to walk away. Ring once after final verified
+  publication and lock release. Skip no-op/already-complete
+  steps and ordinary green intermediate stages. Document exactly when
+  review and editor alerts occur and handle an intentional editor
+  abort separately from success.
+- Emit raw BEL only to a live terminal stream (an explicit TTY policy
+  for redirects and headless runs), never into captured logs, text
+  receipts or machine stdout. Flush promptly. Notification failure
+  must not change results, diagnostics, Git state or lock lifetime.
+  No new waits, arbitrary hooks/commands, desktop launches or =--auto=
+  implementation in this change. Automatic publication and changes to
+  review/approval requirements are out of scope.
+
+**** Verification and handback
+Cover default-off and non-TTY silence (no control byte in outputs),
+PTY BEL counts/order, failing check/preflight without duplicate alerts,
+real pager/editor handoffs, editor abort/resume, final verified success,
+no-op completion, and unchanged shell exit/stop behavior. Keep existing
+exact-tree and incremental-build regressions green. Run applicable
+skill validation; a PTY can prove BEL delivery, not that a specific
+terminal will play a sound. Return the exact child base, commands and
+results, user opt-in example and any policy trade-offs. Don't change
+Taken acceptance states or publish without authorization.
+
+Future work: [[id:a8322796-ca2e-40f2-b925-1bb0ecc530fd][Design headless attention checkpoints and terminal attachment]].
+
+*** TODO Design headless commit-plan attention checkpoints and terminal attachment
+:PROPERTIES:
+:ID: a8322796-ca2e-40f2-b925-1bb0ecc530fd
+:CREATED: [2026-12-06]
+:CARRIED: 0
+:REPO: ai.skillz/
+:ISSUE: https://github.com/baudco/ai.skillz/issues/22
+:END:
+
+Objective: design the attention/checkpoint contract for a future
+opt-in /commit-plan --auto, where automated phases may run unattended
+locally or remotely, but the human can audit or intervene using a
+local terminal when required. This is design/instrumentation backlog,
+not authorization to enable --auto, auto-commit, publish, or launch
+remote commands now. The current executor intentionally refuses --auto.
+See [[id:0053a54f-6e04-47f4-80fb-78b49f306c09][the bounded terminal-bell task]] for the initial semantic seam.
+Coordinate policy with issue #22 rather than creating a second policy
+owner or duplicating its existing review checklist.
+
+**** Checkpoint contract to design
+- Inventory real boundaries in the executor: terminal failure with
+  bounded evidence (including preflight if part of execution), staged
+  review, editor/input required, publication/verification failure, and
+  final verified success. Distinguish a stop that needs correction,
+  a wait that accepts human input, and a notification that needs no
+  acknowledgment. Explicit cancel, timeout and disconnect must not
+  look like approval; decide how resumable editor aborts are labelled.
+- Start with a small versioned event shape: run/checkpoint ID, ordinal
+  or plan-level scope, phase, kind/action, outcome/exit, and a safe
+  diagnostic reference. Bind any approval/resume to the authenticated
+  plan digest, live checkpoint, exact tree and recorded identity/order.
+  Separate lifecycle/event production from delivery: bell, console
+  log and future local/remote transport are replaceable consumers.
+  Define ordering and replay/deduplication across reconnects and
+  executor restarts. Don't serialize private environment, raw diffs,
+  credentials, PTY data or untrusted terminal controls into events.
+- Keep event notification distinct from review authority. Preserve
+  stage and commit verification, review and editor boundaries, branch
+  CAS, and fail-closed behavior. No automatic approve/resume on a
+  lost client, launch, stale acknowledgment or replay. Inspect lock
+  lifetime and recovery around indefinitely unattended checkpoints;
+  reauthenticate/revalidate on resume rather than weakening checks.
+
+**** Terminal attachment design to evaluate
+- Investigate what modden and existing session infrastructure support
+  for opening a local terminal and attaching to a process's console.
+  Compare a PTY/session supervisor allocated at start and kept alive
+  independently of viewers (including SSH/remote attachment) against
+  moving/reparenting an already-running terminal or using a terminal
+  multiplexer. Prefer attaching a view to an existing PTY over assuming
+  process reparenting can migrate a controlling terminal. Record what
+  is available versus hypothetical on the intended OS/harness.
+- Specify who owns the PTY, authorization for local/remote attach,
+  opt-in console launch/focus, one interactive writer vs read-only
+  observers, transcript retention/redaction, and scoped provenance.
+  Cover resize, signals, terminal mode, pager/editor interactivity,
+  bounded replay/backpressure, endpoint death and reconnect. A dead
+  process cannot be reattached; define the diagnostics-only view and
+  authenticate any new attempt. Don't require exposing a public port
+  or transferring secret output to a local log.
+
+**** Evidence and handback
+Propose a short design with a lifecycle diagram, event examples and
+an attachment/approval threat model. Start any authorized prototype
+on a disposable repository: simulate failure, wait and final success;
+exercise headless detach/reattach, rejection of a stale approval,
+client loss with no approval, and user cancel. Measure a live local
+modden attach, and label remote behavior untested until exercised.
+Do not modify modden, implement a production transport, or change
+--auto policy as part of the bell task.
 
 ** TODO Code-style / format review
 :PROPERTIES:
