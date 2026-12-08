@@ -1554,6 +1554,91 @@ handoff in =docs/aiskillz.md= and inventory git._commands callers.
 - [ ] Preserve the public API and meaningful regression coverage; return
   the comparison, measured tradeoffs and proposed diff for review.
 
+*** TODO Define /dialog-io formatting and targeted replies
+:PROPERTIES:
+:ID: aiskillz-dialog-io-20261204
+:CREATED: [2026-12-04]
+:CARRIED: 0
+:REPO: ai.skillz/
+:END:
+
+Objective: define a shared, composable policy for human requests and
+model replies that makes dialog easy to scan, navigate and quote.
+Next action: draft the Markdown profile and pilot the navigation and
+quote keys in ai.reply's raw compose buffer. Use the Piker example for
+formatting and the Incremental Micro CI bullet for sentence selection.
+Defer structured metadata and wider integrations until the pilot shows
+what ordinary Markdown cannot support.
+
+**** Initial formatting profile
+The human's Piker example packed Deribit, selective ports, FeedDelayed
+and cleanup into adjacent bullets. Each bullet also combined several
+independent status claims, actions and links. To quote just one part in
+ai.reply, the human has to select text, reflow with =gq=, and insert blank
+lines before using =<leader>e=. Visual wrapping alone does not give the
+editor useful reply boundaries.
+
+- [ ] Default to a blank line between sibling bullets in substantive
+  lists. Give independently answerable claims, questions, action items
+  or caveats their own short paragraph or sub-item, indented correctly
+  within a bullet. Keep links next to the segment they support and
+  keep ordinary prose wrapped for editor use. The spec owns how agents
+  render replies to make these boundaries useful for keyboard navigation
+  and exact quoting. Avoid splitting tightly related sentences just to
+  increase the number of segments.
+- [ ] Define which formatting defaults a human or a composing skill can
+  override, where those preferences come from, and which wins when they
+  disagree. Use field-level overrides and concrete examples. Keep
+  published artifact contracts intact, including exact command blocks
+  and editor-jumpable references.
+
+**** Request/reply and tooling contract
+- [ ] Separate the human's new request, quoted prior content, and compose
+  scaffolding such as the previous-response banner and reply divider.
+  Preserve attribution and selected text across quote, edit and send;
+  keep transient scaffolding out of the outgoing request.
+- [ ] In ai.reply's response region, use =Ctrl-j= / =Ctrl-k= for the
+  next/previous top-level index entry, replacing the =]m= / =[m=
+  jumper for this pilot. A top-level bullet should be reachable.
+- [ ] Use =Ctrl-l= / =Ctrl-h= to navigate within the active entry:
+  descend into finer segments, such as paragraphs, nested bullets,
+  task items and sentences. At leaf depth, step forward/backward in
+  breadth-first order within that entry, with siblings in source order.
+  Specify when to ascend and what happens at either end of the entry.
+- [ ] Show the active segment automatically. Evaluate automatic visual
+  selection versus a highlight; either way, the existing quote binding
+  (=<leader>e= for the human) must quote only that segment, with no
+  manual selection, =gq= or inserted blank lines. Keep existing quote
+  behavior when no segment is active.
+- [ ] Derive segments from ordinary Markdown. Try a period followed by
+  whitespace as a sentence heuristic, including across hard wraps.
+  Check abbreviations, inline code and links for false splits. Keep a
+  plain-text fallback. If finer selectors or IDs are later needed,
+  evaluate them against reflow, duplicate passages and stale revisions.
+- [ ] Map ownership with ai.reply (compose and quote), fapnav.nvim
+  (navigation/selection), Taken (source/task handoffs), and Modden
+  (workspace/dialog context). Reuse verified identities and existing
+  APIs; agree any new interchange fields with their owners. Keep this
+  first delivery focused on the formatting skill and the ai.reply pilot.
+
+**** Verification and handback
+Test the Piker before/after fixture in rendered Markdown and the raw
+Neovim compose buffer. For the wrapped Incremental Micro CI bullet,
+jump to it with =Ctrl-j= and use =Ctrl-l= to reach and quote only
+"Each exact tree still builds and tests." Exclude the preceding PASS
+claim, the following sentence about the fixture, and editor scaffolding.
+
+Check reverse navigation and leaf order in an unevenly nested list.
+Check sentence boundaries across wraps, fenced commands, citations,
+human and skill overrides, and quote round trips. Confirm the pilot
+keys leave ordinary Neovim mappings alone outside the response region.
+Return the profile, examples, observed key/quote behavior, and any
+concrete gap that calls for a later adapter or richer format.
+
+Related: [[file:../skills/code-nav-refs/SKILL.md][Code navigation references]],
+[[id:aiskillz-pr-review-20261019][native Neovim review]], and
+[[id:aiskillz-pm-20261007-integration][Taken/dialog/Modden integration]].
+
 *** TODO Integrate full PR review snapshots with native Neovim
 :PROPERTIES:
 :ID: aiskillz-pr-review-20261019
