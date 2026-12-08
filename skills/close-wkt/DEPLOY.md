@@ -50,4 +50,6 @@ update a local checkout directly.
 ## Companion skill
 
 Deploy `/open-wkt` alongside this skill — they form
-a lifecycle pair.
+a lifecycle pair. Both must be the same version: they share the
+guard ref, and `/open-wkt`'s `DEPLOY.md` covers the upgrade from
+directory guards.

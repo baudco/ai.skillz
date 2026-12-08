@@ -51,7 +51,21 @@ Add to the target repo's `.gitignore`:
 
 - `wkts/` — linked worktree checkouts
 - each linked worktree's private Git directory — lifecycle metadata
-- the common Git directory — short-lived ownership guards
+- `refs/ai-skillz/wkt-guards/` — short-lived guard refs
+
+## Upgrading from directory guards
+
+Earlier versions kept each guard as a directory under
+`<common-git-dir>/ai-skillz-wkt-locks/`. This version keeps it as a
+Git ref and never deletes such a directory.
+
+- Finish or close every session which loaded the earlier skill text
+  before using this version in the same repository. A session on the
+  earlier version does not see guard refs.
+- This version stops on a leftover `<name>.guard` directory. After
+  inspecting its record and the state of the worktree, remove it by
+  hand; no skill removes it.
+- An empty `ai-skillz-wkt-locks/` directory is inert and may stay.
 
 ## What gets symlinked (from ai.skillz)
 
