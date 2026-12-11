@@ -525,12 +525,12 @@ same harness stores as the discovery APIs.
 <details>
 <summary>Implementation detail: Codex resume compatibility</summary>
 
-- `ai.resume` checks `codex resume --help` and adds `--no-daemon`
-  only when supported. Older CLIs retain `codex resume ID`.
-- CLI `--dry-run` includes that check to show the actual launch argv.
-- Library callers can probe with `codex_supports_no_daemon()` and
-  pass the result as `resume_target(codex_no_daemon=...)`. The
-  resolver itself never performs this probe.
+- `ai.resume` resolves the dialog to its exact ID and launches
+  `codex resume ID`, leaving server selection to Codex. It does not
+  force standalone mode or probe Codex help, even for `--dry-run`.
+- Library callers that explicitly need standalone mode can check
+  `codex_supports_no_daemon()` before choosing
+  `resume_target(codex_no_daemon=True)`. The resolver never probes.
 
 </details>
 

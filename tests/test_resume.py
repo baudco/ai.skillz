@@ -189,38 +189,21 @@ def test_resume_id_precedes_name_and_refuses_id_collisions(
         ),
     ],
 )
-def test_codex_resume_probes_help_for_no_daemon(
-    tmp_path: Path,
+def test_explicit_probe_checks_codex_help_for_no_daemon(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture,
     help_text: str,
     returncode: int,
     expected: bool,
 ) -> None:
     '''
-    Codex installations differ in daemon flag support.
+    Recognize standalone mode only when Codex advertises it.
 
-    - Mock the installed CLI's resume help with and without the
-      option, including failed help.
-    - `ai.resume --dry-run` must show the same argv a real launch
-      would receive, with the flag only when a successful help
-      response advertises it.
+    - Stub resume help with and without the option, including a
+      failed help command that mentions it.
+    - A library caller's explicit probe reports support only when
+      a successful help response lists the option.
 
     '''
-    record: dict = {
-        'name': 'Feature',
-        'id': 'dialog-id',
-        'harness': 'codex',
-        'cwd': str(tmp_path),
-    }
-    monkeypatch.setattr(
-        _resume.dialogs, 'list_dialogs',
-        lambda **kwargs: [record],
-    )
-    monkeypatch.setattr(
-        _resume.WktLookup, 'roots',
-        lambda *args: set(),
-    )
     probe: Mock = Mock(return_value=SimpleNamespace(
         returncode=returncode,
         stdout=help_text,
@@ -228,19 +211,7 @@ def test_codex_resume_probes_help_for_no_daemon(
     ))
     monkeypatch.setattr(_resume.subprocess, 'run', probe)
 
-    assert resume_main([
-        'Feature',
-        '--dry-run',
-    ]) == 0
-    target: dict = json.loads(capsys.readouterr().out)
-    argv: list[str] = [
-        'codex',
-        'resume',
-    ]
-    if expected:
-        argv.append('--no-daemon')
-    argv.append('dialog-id')
-    assert target['argv'] == argv
+    assert _resume.codex_supports_no_daemon() is expected
     probe.assert_called_once_with(
         [
             'codex',
@@ -251,6 +222,65 @@ def test_codex_resume_probes_help_for_no_daemon(
         text=True,
         check=False,
         timeout=5,
+    )
+
+
+def test_codex_resume_keeps_native_server_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    '''
+    Keep Codex's own server policy when resuming by dialog name.
+
+    - Previously, merely advertising `--no-daemon` caused the CLI
+      to force standalone mode, which could hit the thread lock
+      instead of resuming through Codex's shared server.
+
+    - Give the resolver a named dialog with a distinct UUID and
+      saved cwd. Stub subprocess calls to return successful help
+      advertising the flag if the obsolete probe runs.
+
+    - Dry-run must make no child calls. The simulated launch must
+      start only `codex resume UUID` in the same cwd it previewed.
+
+    '''
+    dialog_id: str = '12345678-abcd-4abc-abcd-123456789abc'
+    saved_cwd: str = str(tmp_path)
+    record: dict[str, str] = {
+        'name': 'Feature',
+        'id': dialog_id,
+        'harness': 'codex',
+        'cwd': saved_cwd,
+    }
+    listing: Mock = Mock(return_value=[record])
+    monkeypatch.setattr(_resume.dialogs, 'list_dialogs', listing)
+    monkeypatch.setattr(
+        _resume.WktLookup, 'roots',
+        Mock(return_value=set()),
+    )
+    process: Mock = Mock(return_value=SimpleNamespace(
+        returncode=0,
+        stdout='      --no-daemon\n',
+        stderr='',
+    ))
+    monkeypatch.setattr('aiskillz.cli.subprocess.run', process)
+    monkeypatch.setattr(
+        'aiskillz.cli.shutil.which', Mock(return_value='/bin/codex'),
+    )
+    expected_argv: list[str] = ['codex', 'resume', dialog_id]
+
+    assert resume_main(argv=['Feature', '--dry-run']) == 0
+    preview: dict[str, object] = json.loads(capsys.readouterr().out)
+    assert preview['argv'] == expected_argv
+    assert preview['cwd'] == saved_cwd
+    process.assert_not_called()
+
+    assert resume_main(argv=['Feature']) == 0
+    process.assert_called_once_with(
+        expected_argv,
+        cwd=saved_cwd,
+        check=False,
     )
 
 
@@ -544,10 +574,6 @@ def test_dry_run_previews_without_starting_process(
     monkeypatch.setattr('aiskillz.cli.resume_target', resolver)
     launch: Mock = Mock()
     monkeypatch.setattr('aiskillz.cli.subprocess.run', launch)
-    monkeypatch.setattr(
-        'aiskillz.cli.codex_supports_no_daemon',
-        Mock(return_value=False),
-    )
     assert resume_main([
         'Feature',
         '--dry-run',

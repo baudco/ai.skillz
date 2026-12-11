@@ -39,10 +39,10 @@ def codex_supports_no_daemon() -> bool:
     '''
     Check whether this Codex CLI accepts --no-daemon on resume.
 
-    The CLI probes the installed command rather than a version string
-    because package layouts can differ. A missing, failed, or
-    unresponsive CLI keeps the older resume argv; the eventual launch
-    reports any executable failure to the caller.
+    Library callers that need standalone mode can probe installed
+    help rather than a version string because packaging can differ.
+    Missing, failed, or unresponsive help means support was not
+    established. `ai.resume` does not perform this probe.
 
     '''
     try:

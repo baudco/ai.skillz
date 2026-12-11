@@ -38,10 +38,7 @@ if __package__ in (
     __package__ = 'aiskillz'
 
 from . import dialogs
-from ._resume import (
-    resume_target,
-    codex_supports_no_daemon,
-)
+from ._resume import resume_target
 from ._display import (
     DIALOG_NAME_WIDTH,
     DIALOG_NAME_ELLIPSIS,
@@ -485,17 +482,21 @@ def resume_main(argv: list[str]|None = None) -> int:
     '''
     Resolve one dialog, then preview or launch its harness command.
 
-    - Use resume_target() for selector/cwd resolution before probing.
-    - For Codex, probe help for --no-daemon and add it only if
-      supported.
+    - Use `resume_target()` to resolve the exact dialog and cwd.
+
+    - Let Codex use its normal server policy. A supported
+      `--no-daemon` flag does not mean standalone mode is needed.
+
     - Print resolution warnings without blocking a valid saved-cwd
       fallback merely because optional WKT metadata is unavailable.
-    - --dry-run prints exact argv/cwd and launches no dialog; it
-      still performs the capability probe needed to construct that
-      argv.
+
+    - `--dry-run` prints exact argv and cwd without running a
+      harness command.
+
     - Otherwise check the executable, inherit the terminal, run argv
       directly in the resolved cwd and return the harness exit
       status.
+
     - Surface selection, store and process failures as CLI
       diagnostics.
 
@@ -537,12 +538,6 @@ def resume_main(argv: list[str]|None = None) -> int:
             dialog_id=args.id,
             cwd=args.cwd,
         )
-        if (
-            target['harness'] == 'codex'
-            and
-            codex_supports_no_daemon()
-        ):
-            target['argv'].insert(2, '--no-daemon')
         warning: str
         for warning in target.get('warnings', []):
             print('ai.resume: Warning: ' + warning, file=sys.stderr)
