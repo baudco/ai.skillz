@@ -136,6 +136,24 @@ where instructions conflict. Never import another project's file.
   to a multiline style matching surrounding similar
   syntax uses in the current code base.
 
+## Adjacent delimiters
+
+- Keep opening delimiters for directly nested expressions on the
+  same line when that saves indentation and the nesting is easy to
+  read. This applies at any depth. Keep the matching closing
+  delimiters together when their boundaries are equally clear.
+- Keep multiline items on their own lines. Give layers separate
+  lines when compact delimiters make it hard to see which call
+  takes an argument or where a group ends.
+
+  ```python
+  rows.append((
+      market,
+      price,
+      size,
+  ))
+  ```
+
 ## Strings
 
 - Prefer `'` single quotes for literal strings
@@ -383,6 +401,58 @@ before handing off the diff.
   )
   ```
 
+## Dictionary literals and mapping lookups
+
+- When returning a dictionary literal with multiple fields, use
+  multiline form even when the whole return would fit on one line.
+- When looking up a mapping entry with a tuple key written inline,
+  put each key component on its own line:
+
+  ```python
+  return _refillers[
+      fqme,
+      timeframe,
+  ]
+  ```
+
+- In multiline dictionary literals, put each key/value pair or
+  `**mapping` expansion on its own physical line, with a trailing
+  comma. Never pack multiple entries onto one line. This keeps
+  individual field changes easy to scan and diffs minimal.
+
+  ```python
+  # GOOD - one entry per line, including unpacked mappings
+  state: dict = {
+      'version': 1,
+      'active': None,
+      **defaults,
+  }
+
+  # BAD - multiple entries packed into a multiline literal
+  state: dict = {
+      'version': 1, 'active': None,
+      **defaults, 'steps': [],
+  }
+  ```
+
+## Structural pattern matching
+
+Prefer multiline `case` patterns with one mapping field, sequence
+element or class-pattern argument per line when matching several
+of them. Use a trailing comma, even when the header would fit on a
+single line. This makes each condition visible and keeps edits to
+one condition on its own line. A simple literal or wildcard pattern
+can stay on one line.
+
+```python
+match msg:
+    case {
+        'event': 'systemStatus',
+        'status': 'online',
+    }:
+        log.info('WebSocket is online')
+```
+
 ## Tuple unpacking
 
 - When unpacking tuples with N > 2 elements, always
@@ -426,8 +496,15 @@ before handing off the diff.
 
 ## Boolean & branch expressions
 
-- A flat chain of simple predicates using only `and` or only
-  `or` may stay compact when it fits within 69 characters.
+- Keep a chain of predicates on one line only when it fits
+  within 69 characters, uses only `and` or only `or`, and every
+  operand is a single bare variable name, as in
+  `if ready and channel_open:`.
+- If any operand includes a comparison, negation, call, attribute
+  access, subscript or other expression, wrap the chain in
+  parentheses. Give each predicate its own line and put the
+  connectives on separate lines. A single condition without
+  `and` or `or`, such as `if remaining == 0:`, can stay inline.
 - In a wrapped chain, a line such as `and predicate` may contain
   only one non-compound predicate. Never pack another `and`/`or`
   expression onto that line. Expand a compound operand as an
@@ -437,13 +514,8 @@ before handing off the diff.
   Expand nested groups vertically, not as compact expressions
   such as `(ready and channel_open)`. Parentheses delimit compound
   groups; do not add redundant parentheses around single predicates.
-- Prefer standalone connective lines when predicates are complex
-  or when separating the connective makes individual expressions
-  easier to navigate to, look up, replace, reorder, or extend.
-  Prefer this layout within expanded compound groups. Simple
-  wrapped predicates may keep their leading connective when that
-  preserves equally direct editing. Fitting the line limit alone
-  does not justify attaching the connective to a complex predicate.
+- When a flat chain of bare names wraps for length alone, a
+  connective may share a line with the following name.
 - Navigation/edit cost, rather than minimizing line count, guides
   the choice. Compare representative Neovim lookup and replacement
   operations with the same mappings, cursor-start distribution and
@@ -456,28 +528,31 @@ before handing off the diff.
   conditions and booleans assigned to named locals.
 
   ```python
-  # GOOD - flat, simple predicates with one connective
+  # GOOD - only bare names and one kind of connective
   if ready and channel_open:
       ...
 
-  # GOOD - simple wrapped predicates can share a connective line
+  # GOOD - give each comparison its own line
   if (
-      ready
-      and channel_open
-      and not cancelled
+      status_str == 'filled'
+      and
+      remaining == 0
   ):
       ...
 
   # GOOD - compound operand expanded for individual editing
   if (
       ctx.chan is chan
-      and (
+      and
+      (
           ctx.side == 'parent'
           and
           ctx._scope is not None
       )
-      and ctx._status._remote_error is None
-      and ctx._status._outcome_is_unfinished()
+      and
+      ctx._status._remote_error is None
+      and
+      ctx._status._outcome_is_unfinished()
   ):
       ...
 
@@ -499,6 +574,10 @@ before handing off the diff.
           channel_open
       )
   ):
+      ...
+
+  # BAD - comparisons stay separate even when the chain fits
+  if owner is task and remaining == 0:
       ...
 
   # BAD - mixed connectives obscure grouping
@@ -611,11 +690,31 @@ comments; one statement wrapped across lines is not single-line.
    delimiter. Otherwise, insert one blank line. This rule applies
    only when the next nonblank source line is itself the matching
    clause header; do not skip comments to find a later header.
-2. **Standalone closing delimiter before other source:** insert one
+2. **Next header opens an indented block:** insert one blank line
+   between the completed body and the next header, including an
+   `elif` or `else`. Apply this even when a short opening line
+   such as `if (` shares no occupied columns with the previous
+   body's last line. Rule 1 still governs matching exception
+   handlers and finalizers.
+
+   ```python
+   try:
+       broker, *_ = unpack_fqme(fqme)
+   except ValueError as exc:
+       raise typer.BadParameter(str(exc)) from exc
+
+   if (
+       not broker
+       or timeframe <= 0
+   ):
+       ...
+   ```
+
+3. **Standalone closing delimiter before other source:** insert one
    blank line when the next line has the same indentation or is one
    indentation level shallower than the delimiter line. A deeper
-   dedent does not itself force a gap; apply rule 3 instead.
-3. **Otherwise:** insert one blank line iff the terminating line and
+   dedent does not itself force a gap; apply rule 4 instead.
+4. **Otherwise:** insert one blank line iff the terminating line and
    the next dedented nonblank source line occupy any common
    non-whitespace column. No overlap means no additional gap.
 
@@ -633,9 +732,6 @@ comments; one statement wrapped across lines is not single-line.
           consume_record(value)
   ```
 
-- Apply the ordinary overlap rule before other following clauses,
-  including `elif` and `else`. Do not infer gaps from exit statements
-  or body density beyond the explicit exceptions above.
 - One blank line can delimit several scopes ending together. Do not
   treat wrapped expressions as scopes or add a gap after a block
   header. Retain normal spacing between function/class definitions;
