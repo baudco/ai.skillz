@@ -21,16 +21,34 @@ These rules apply globally to ALL python projects.
   or Xonsh code. Apply it to implementation, helpers, tests, comments,
   docstrings and newly authored review snippets; no separate review
   invocation is required. Preserve verbatim quotations of evidence.
+- Compare the construct you are editing with nearby uses in the
+  same function or module. When the guide leaves a choice, follow
+  a clear, consistent local convention.
+- Before changing concurrent startup or teardown, trace the real
+  call path and apply the runtime ownership pass in the review
+  lessons below. Write the task and resource contracts from that
+  trace before choosing helper boundaries or names.
 - Before handoff, inspect every new or changed Python/Xonsh scope
   against the complete guide. Review the actual source, not merely
   formatter/linter output or the fact that a skill was discovered.
 - Check contract/proof bullets, symbol references, concrete types,
-  named policy bounds, contextual errors, multiline/boolean shapes,
-  occupied-column scope gaps and preserved maintainer context.
+  named policy bounds, contextual errors, argument-to-parameter
+  mappings, multiline/boolean shapes, occupied-column scope gaps
+  and preserved maintainer context.
 - Correct violations in authorized edits before calling them ready.
   A read-only review instead reports them without modifying files.
   Disclose uninspected scope, unresolved violations and unavailable
   checks; never equate passing tests with a completed style pass.
+
+## Review lessons
+
+For concurrent/runtime test code and review remediation, read
+[the shared review lessons](references/review-lessons.md). Also read
+`<repo-root>/.ai/py-codestyle/review-lessons.md` when present.
+Resolve that optional project reference from the active worktree,
+not from this skill's deployment directory. It adds local examples
+and conventions; the shared rules and user authorization prevail
+where instructions conflict. Never import another project's file.
 
 ## Preserve maintainer context
 
@@ -55,6 +73,15 @@ These rules apply globally to ALL python projects.
   by the patch's behavior.
 
 ## Namespace-qualified technical prose
+
+- Define unfamiliar terms where the consuming project first uses
+  them. Use the full noun phrase, name the concrete object or API,
+  and explain its local role. The reader should understand the
+  term without opening the dependency's source or following a link.
+  For example, "Tractor stores the root broadcast receiver in
+  `LinkedTaskChannel._broadcaster`. Each `subscribe()` caller gets
+  a receiver with its own cursor into the shared buffer." Use
+  shorter wording only after the referent is clear.
 
 - In Python comments and docstrings, qualify implementation
   nouns such as "table", "registry", "mapping", "index", and
@@ -205,6 +232,22 @@ These rules apply globally to ALL python projects.
 
 ## Docstrings
 
+For an existing docstring rewrite, compare the old and new wording
+before handing off the diff.
+
+- Read the old docstring alongside the implementation and relevant
+  callers. Carry forward its supported contract and rationale,
+  including concrete APIs, data shapes, ordering and deadlines.
+- Trace every added or changed technical claim to the code or
+  dependency contract. For example, call the result a message when
+  the API returns a complete message, and describe a fixture by
+  what its interface accepts and when it enters and exits.
+- In the review handback, explain material changes to the contract
+  or rationale, including why any such detail was removed. Cite
+  the implementation, caller, or dependency contract that supports
+  the change. Preserve details that still apply; do not itemize
+  cuts to repetition or wording that leave the meaning intact.
+
 - Always use `'''` (single-quote triple) with this
   multiline style for all `def` and `class` blocks:
 
@@ -226,12 +269,22 @@ These rules apply globally to ALL python projects.
 
 - Open with one sentence naming the operation and its role.
 - A simple function may need only that opening sentence.
-- For several behaviors, follow the summary with compact bullets
-  grouped by purpose: inputs/selection, outputs, side effects,
-  failures and caller contracts. Include only relevant groups.
+- For several behaviors, follow the summary with bullets grouped
+  by purpose: inputs/selection, outputs, side effects, failures and
+  caller contracts. Include only relevant groups.
+- In module, class, function, and method docstrings, wrap the
+  bullet text first. If any bullet in the list spans multiple
+  source lines, separate all items in that list with one blank
+  line. Prefer adjacent bullets when every item fits on one line.
 - Keep one behavior per bullet and name the actual fields and
   functions. Prefer a quick high-level scan over dense prose that
   merely contains all the information.
+- For relative values, name the reference point, units and the
+  field or function that performs any conversion. For example,
+  "Offsets are fractions of one step measured from each bar's
+  anchor. `GapAnnotations._x_step` converts them to rows or seconds."
+- Explain why a non-obvious default has its value beside its
+  declaration. Name the adjoining constraint or behavior it fits.
 - Explain non-obvious implementation reasons beside the relevant
   code, rather than burying them in a contract summary.
 - Regression bullets must retain the failure mechanism, triggering
@@ -242,6 +295,9 @@ These rules apply globally to ALL python projects.
 
 - Every newly added regression test MUST have a detailed
   docstring which preserves the reason the test exists.
+- Start with the invariant the test verifies and the condition
+  or transition that can break it. When cases differ, describe
+  what changes or stays fixed in each case.
 - The docstring must explain:
   * the original failure mode or incorrect behavior;
   * the triggering input, state, or task/event
@@ -258,6 +314,9 @@ These rules apply globally to ALL python projects.
   statement. Capture the failure mechanism and the proof
   boundary so future maintainers can distinguish required
   behavior from incidental test implementation.
+- Explain why a fixed fixture value matters to the assertion.
+  When protecting a production default, name it beside an
+  independently specified expected value.
 - Existing non-regression tests do not need expanded
   docstrings unless they are being materially rewritten to
   audit a specific prior bug.
@@ -461,6 +520,40 @@ These rules apply globally to ALL python projects.
   ):
       ...
   ```
+
+## Positional and keyword arguments
+
+- Positional style is fine when each supplied variable has the same
+  name as the parameter it fills. If any name differs, or a value
+  has no variable name, use keyword arguments for the call wherever
+  the signature permits. Keep required positional-only arguments
+  and other positional protocol arguments positional.
+
+  ```python
+  # connect() takes host and port.
+  await connect(host, port)
+  await connect(
+      host=gateway_addr,
+      port=api_port,
+  )
+  ```
+
+- For an API that forwards positional arguments to a callable, such
+  as Trio's `Nursery.start()` or `Nursery.start_soon()`, compare
+  the forwarded variables with the target callable's signature.
+  When the target accepts keywords and the names differ, bind them
+  with `functools.partial()`. Let `Nursery.start()` supply
+  `task_status`.
+
+## Module-qualified calls
+
+Prefer a module-qualified call when a function has a common operation
+name and its source tells the reader which behavior to expect. This
+especially helps when the function is the only name imported from
+that module. For example, use `import dataclasses` and call
+`dataclasses.replace(details, timeZoneId=tz)`. A bare `replace(...)`
+makes the reader look up which replacement operation is in use.
+Direct imports still suit distinctive names.
 
 ## Re-exports from `__init__` modules
 
