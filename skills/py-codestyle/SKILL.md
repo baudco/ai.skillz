@@ -705,7 +705,8 @@ comments; one statement wrapped across lines is not single-line.
 
    if (
        not broker
-       or timeframe <= 0
+       or
+       timeframe <= 0
    ):
        ...
    ```
