@@ -8,7 +8,7 @@ compatibility: >
   Requires git CLI. Publishing approved review-comment edits uses gish.
 metadata:
   author: goodboy
-  version: "0.6"
+  version: "0.7"
 argument-hint: "[merge plan|optional-scope-or-description]"
 allowed-tools:
   - Bash(git *)
@@ -54,6 +54,32 @@ Always use:
 
 (equivalently `--edit --file <file>`). Non-negotiable: the
 human reviews every message at the editor step.
+
+## Repository credit-footer preference
+
+Before writing any commit message, including through `/commit-plan`,
+read the preference from the target worktree's shared local Git config:
+
+```sh
+git -C <repo-root> config --local --type=bool --get aiskillz.commitCreditFooter
+```
+
+`true` enables the harness/model footer in step 5. If the key is
+unset (exit status 1), keep the default of including the footer.
+`false` omits both the patch and the commit-message credit variants.
+For a config read error or invalid boolean, stop and report the
+problem rather than assuming a value. Do not infer the preference
+from recent commit messages or a style guide.
+
+To opt out in a repository and all its linked worktrees:
+
+```sh
+git config --local aiskillz.commitCreditFooter false
+```
+
+This controls only the generated credit footer. Keep `Review:` and
+`Prompt-IO:` trailers and independent provenance requirements. Do not
+alter existing commits or archived messages.
 
 ## "MERGE PLAN": make a local non-FF merge
 
@@ -192,8 +218,8 @@ When generating commit messages, always follow this process:
       provenance log. Use each exact repository-relative path;
       do not synthesize a directory from metadata.
    b) In step 3, emit a `Prompt-IO:` trailer for
-      each log entry, just before the credit footer
-      (same position as `Review:` trailers):
+      each log entry at the end of the body (before
+      the credit footer, if enabled):
 
       ```
       Prompt-IO: ai/prompt-io/<file>.md
@@ -201,10 +227,9 @@ When generating commit messages, always follow this process:
       ```
 
    If **no** structured `ai/prompt-io/` logs are staged but
-   the "patch" credit footer will be used (meaning
-   a substantive AI contribution), remind the user
-   that `/prompt-io` logging may be needed per
-   NLNet policy — but do NOT block the commit.
+   the patch contains a substantive AI contribution, remind
+   the user that `/prompt-io` logging may be needed per NLNet
+   policy, regardless of the footer setting. Do not block the commit.
 
 3. **Write the commit message** following these rules:
 
@@ -283,7 +308,7 @@ Found-via: `/run-tests` <test-name>
 `<review_context>` exists):
 
 Add a `Review:` block at the end of the body,
-just before the credit footer. Format:
+before the credit footer if enabled. Format:
 
 ```
 Review: PR #<N> (<reviewer>)
@@ -347,9 +372,11 @@ as `review_regression.md`).
    are nice-to-have; if a worktree gets cleaned up
    they're not critical.
 
-5. **Always include harness/model footer in the commit message file**:
+5. **Append the harness/model footer when enabled**:
 
-This footer belongs inside the generated commit message body
+If `aiskillz.commitCreditFooter` is false, skip this step. Do not
+substitute another AI credit line, even if the style guide shows one.
+Otherwise the footer belongs inside the generated commit message body
 written in step 4. It is NOT a general-purpose assistant
 response footer and MUST NOT be appended to normal chat
 responses, task summaries, or handoffs.

@@ -99,10 +99,24 @@ the examples in
 models. The output should match the same structure
 as Option A's generated guide.
 
+### Configure the generated credit footer
+
+Generated commit messages include the harness/model footer by default.
+To omit it for this repository and all its linked worktrees, run:
+
+```sh
+git config --local aiskillz.commitCreditFooter false
+```
+
+Set the key to `true` or unset it to restore the default. This also
+applies to messages generated through `/commit-plan`; it does not
+change PR descriptions or existing commits.
+
 ## What stays local (per-repo)
 
 - `style-guide-reference.md` — your repo's commit style
 - `msgs/` — generated commit message archive
+- `aiskillz.commitCreditFooter` — optional local Git setting
 
 ## What gets symlinked (from ai.skillz)
 
