@@ -25,6 +25,60 @@ from aiskillz.wkt._relations import relation_dir
 @pytest.mark.skipif(
     not shutil.which('git'), reason='git unavailable',
 )
+def test_relative_gitdir_is_based_at_its_admin_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    '''
+    Verify both sides of Git's relative worktree registration.
+
+    - The administrative `gitdir` file used to be interpreted as
+      a process-relative path and missed Git's absolute inventory.
+
+    - Ask Git to create a real relative registration on an unborn
+      branch. Discover it from both checkouts with an unrelated cwd
+      so neither link can depend on the invoking shell.
+
+    - Replace the checkout's `.git` with a symlink, then a mismatched
+      backlink. Neither may inherit the original registration.
+
+    '''
+    main: Path = tmp_path / 'main'
+    linked: Path = tmp_path / 'linked'
+    subprocess.run(['git', 'init', '-q', str(main)], check=True)
+    add: list[str] = ['git', '-C', str(main), 'worktree', 'add']
+    help_text: subprocess.CompletedProcess[str] = subprocess.run(
+        [*add, '-h'], capture_output=True, text=True, check=False,
+    )
+    if 'relative-paths' not in help_text.stdout + help_text.stderr:
+        pytest.skip('Git lacks worktree add --relative-paths')
+
+    subprocess.run(
+        [*add, '--orphan', '--relative-paths', str(linked)],
+        check=True, capture_output=True,
+    )
+    admin: Path = main / '.git/worktrees/linked'
+    backlink: str = (admin / 'gitdir').read_text().strip()
+    assert not Path(backlink).is_absolute()
+    monkeypatch.chdir(tmp_path)
+    checkout: Path
+    for checkout in (main, linked):
+        assert repository(path=str(checkout))[1] == {
+            str(linked): str(admin),
+        }
+
+    gitfile: Path = linked / '.git'
+    moved: Path = gitfile.rename(linked / 'saved-gitfile')
+    gitfile.symlink_to(moved)
+    assert repository(path=str(main))[1] == {}
+    gitfile.unlink()
+    gitfile.write_text('gitdir: ../main/.git\n')
+    assert repository(path=str(main))[1] == {}
+
+
+@pytest.mark.skipif(
+    not shutil.which('git'), reason='git unavailable',
+)
 @pytest.mark.parametrize('layout', [
     'normal',
     'bare',

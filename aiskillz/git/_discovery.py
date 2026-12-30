@@ -21,15 +21,18 @@ def repository(path: str) -> tuple[Path, dict[str, str]]:
     Find the common Git directory and verified linked WKTs.
 
     - Return `(common_dir, {absolute_wkt_root: private_git_dir})`.
-    - Exclude the main checkout; callers use `primary_worktree()` for
-      it.
-    - Require worktree registration, the WKT's .git file and the
-      private gitdir backlink to agree. Skip removed/substituted
+      Use `primary_worktree()` for the excluded main checkout.
+
+    - Require Git registration, the WKT's `.git` file and the
+      private `gitdir` backlink to agree. Resolve relative paths
+      from the file declaring each link. Skip removed or replaced
       WKTs.
+
     - Reject an inaccessible repository with its queried path.
+
     - `WktIndexer` and relation writers use this inventory to
-      validate observations before recording them. No Git metadata is
-      changed.
+      validate observations before recording them. No Git metadata
+      is changed.
 
     '''
     cwd: str = str(Path(path).expanduser().resolve())
@@ -41,15 +44,17 @@ def repository(path: str) -> tuple[Path, dict[str, str]]:
         raise ValueError(f'Cannot resolve Git repository: {cwd!r}')
 
     common: Path = Path(output.rstrip('\n')).resolve()
-    roots: set[str] = set(worktree_roots(cwd))
+    roots: set[str] = set(worktree_roots(path=cwd))
     result: dict[str, str] = {}
     admin: Path
     for admin in (common / 'worktrees').glob('*'):
         try:
-            gitfile: Path = Path(
-                (admin / 'gitdir').read_text().rstrip('\n'),
-            )
-            root: Path = gitfile.parent
+            # Git interprets each relative link at its own end of
+            # the registration. Resolve only the parent here: the
+            # final .git entry must still pass the symlink check.
+            link: str = (admin / 'gitdir').read_text().rstrip('\n')
+            gitfile: Path = admin / link
+            root: Path = gitfile.parent.resolve()
             if (
                 str(root) not in roots
                 or
@@ -69,10 +74,12 @@ def repository(path: str) -> tuple[Path, dict[str, str]]:
             back: str = gitfile.read_text().strip()
             if not back.startswith('gitdir: '):
                 continue
+
             target: Path = (root / back[len('gitdir: '):]).resolve()
             if target != admin.resolve():
                 continue
-            result[str(root.resolve())] = str(target)
+
+            result[str(root)] = str(target)
 
         except OSError:
             continue
