@@ -12,6 +12,7 @@ harness is launched and no real user dialog store is accessed.
 '''
 
 from collections import OrderedDict
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import (
     ANY,
+    Mock,
     patch,
 )
 
@@ -143,6 +145,45 @@ def test_completion_filters_and_selector_position() -> None:
             listing.assert_not_called()
 
 
+def test_existing_selector_prevents_second_completion() -> None:
+    '''
+    Leave a second selector to Xonsh without querying dialog logs.
+
+    - The cursor used to claim the selector even when a supplied
+      positional followed it. `ai.resume` accepts only one.
+
+    - Parse both cursor positions with `CompletionContextParser`,
+      including a filter after the cursor. Quoted spaces must stay
+      inside the existing selector.
+
+    - Returning `None` lets other completers handle these positions.
+      Check that no dialog metadata was read in the process.
+
+    '''
+    line: str
+    cursor: int
+    for line, cursor in (
+        (
+            'ai.resume Wo "already selected"',
+            len('ai.resume Wo'),
+        ),
+        (
+            'ai.resume "already selected" Wo',
+            len('ai.resume "already selected" Wo'),
+        ),
+        (
+            'ai.resume Wo -b cx "already selected"',
+            len('ai.resume Wo'),
+        ),
+    ):
+        listing: Mock
+        with patch(
+            'aiskillz._completion.dialogs.list_dialogs',
+        ) as listing:
+            assert completions(line, cursor) is None
+            listing.assert_not_called()
+
+
 def test_completed_names_are_literal_shell_arguments(
     tmp_path: Path,
 ) -> None:
@@ -151,8 +192,11 @@ def test_completed_names_are_literal_shell_arguments(
 
     - Complete a hostile name with spaces, quotes, dollar expansion,
       backslashes and a newline.
-    - Test bare and quoted prefixes, including an existing closing
-      quote behind the cursor.
+
+    - Test a bare prefix, an open single quote and a cursor after a
+      closing double quote. In all three cases the replacement owns
+      the full argument; no quote remains to the right.
+
     - Execute an isolated capture alias in a fresh Xonsh process: its
       argument JSON must exactly equal the original saved name.
 
@@ -185,7 +229,8 @@ def test_completed_names_are_literal_shell_arguments(
             return_value=[row],
         ):
             result: list = completions(line, cursor)
-        item = next(iter(result))
+
+        item: RichCompletion = next(iter(result))
         completed: str = (
             line[:cursor - item.prefix_len] + str(item)
             + line[cursor:]
@@ -196,7 +241,7 @@ def test_completed_names_are_literal_shell_arguments(
             '    print(json.dumps(args))\n'
             'aliases["ai.resume"] = capture\n' + completed
         )
-        output = subprocess.run(
+        output: subprocess.CompletedProcess[str] = subprocess.run(
             [
                 sys.executable,
                 '-m',
@@ -218,27 +263,24 @@ def test_completion_updates_and_shell_environment(
     '''
     Completion must use live local metadata and shell-only overrides.
 
-    - Seed an isolated Codex database and expose its location only in
-      Xonsh's environment.
-    - Complete, rename the saved dialog, then complete again to prove
-      no stale completion cache is used.
-    - Keep the process environment byte-for-byte equivalent after
-      lookup.
-    - Then exercise prompt-toolkit's real alias-expanding frontend
-      through both loader paths.
-    - The first implementation tested only `Completer` directly,
-      missing this expansion and falling back to file suggestions
-      when a person actually pressed Tab.
-    - Seed newer and older names whose alphabetical order disagrees
-      with recency.
-    - Verify both configured orders at that frontend.
+    - Expose an isolated Codex database only in Xonsh's environment.
+      Commit the rename before the next independent read. The new
+      name must appear without changing the process environment.
+
+    - The first implementation tested only `Completer` directly.
+      Prompt-toolkit expands aliases before completion and used to
+      fall back to file suggestions when a person pressed Tab.
+
+    - Test that frontend through both loaders. Timestamps 0 and 2
+      bracket the renamed dialog at 1, so alphabetical order is the
+      reverse of recency. Assert both configured orders.
 
     '''
     from xonsh.built_ins import XSH
 
     database: Path = tmp_path / 'state_5.sqlite'
     connection: sqlite3.Connection
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         connection.execute(
             'CREATE TABLE threads '
             '(id, title, cwd, source, updated_at, archived)',
@@ -254,9 +296,11 @@ def test_completion_updates_and_shell_environment(
                 0,
             ),
         )
-    shell = SimpleNamespace(detype=lambda: os.environ | {
-        'CODEX_HOME': str(tmp_path),
-    })
+        connection.commit()
+
+    shell: SimpleNamespace = SimpleNamespace(
+        detype=lambda: os.environ | {'CODEX_HOME': str(tmp_path)},
+    )
     original: dict[str, str] = dict(os.environ)
     line: str = 'ai.resume --repo ' + str(tmp_path) + ' -b cx '
     with patch.object(XSH, 'env', shell):
@@ -264,16 +308,19 @@ def test_completion_updates_and_shell_environment(
         assert {item.display for item in completions(line)} == {
             'Initial name',
         }
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             connection.execute(
                 'UPDATE threads SET title=?', ('Renamed dialog',),
             )
+            connection.commit()
+
         assert {item.display for item in completions(line)} == {
             'Renamed dialog',
         }
+
     assert dict(os.environ) == original
 
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         connection.executemany(
             'INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)',
             [
@@ -295,6 +342,8 @@ def test_completion_updates_and_shell_environment(
                 ),
             ],
         )
+        connection.commit()
+
     source: Path = (
         Path(__file__).resolve().parents[1] / 'aliases.xsh'
     )
@@ -335,7 +384,7 @@ def test_completion_updates_and_shell_environment(
             'for item in results])\n'
             'print(json.dumps(orders))'
         )
-        output = subprocess.run(
+        output: subprocess.CompletedProcess[str] = subprocess.run(
             [
                 sys.executable,
                 '-m',

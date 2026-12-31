@@ -103,13 +103,18 @@ def complete_resume(
     Suggest names only where `ai.resume` expects its dialog selector.
 
     - Parse filters on either side of the cursor, including `--x=y`.
-    - Return None outside our argument: Xonsh may try other
-      completers.
+
+    - Return `None` unless the cursor is the only positional. Let
+      Xonsh try its other completers outside the selector.
+
     - Return an empty set on metadata errors: Tab stays quiet.
+
     - Use Xonsh's current environment to select metadata directories
       such as CODEX_HOME and OPENCODE_DATA_DIR, just like `ai.dlogs`.
-    - Keep duplicate names as choices with descriptive harness/ID/cwd
-      text; completion never decides which dialog to resume.
+
+    - Group duplicate names with all matching harnesses, IDs and
+      directories. Default to each name's newest eligible dialog
+      for ranking only; completion never selects an identity.
 
     Prompt-toolkit expands subprocess aliases before parsing. The
     argv saved by `register_resume_completer()` lets us recognize
@@ -131,7 +136,11 @@ def complete_resume(
             XSH.ctx.get('_aiskillz_completer_argv'),
         )
 
-    if registered is not None and alias != registered:
+    if (
+        registered is not None
+        and
+        alias != registered
+    ):
         # The user replaced the alias after registration. Do not
         # apply ai.resume argument rules to the replacement command.
         return None
@@ -141,7 +150,11 @@ def complete_resume(
     cursor: int = command.arg_index
 
     if command.command != 'ai.resume':
-        if not registered or words[:len(registered)] != registered:
+        if (
+            not registered
+            or
+            words[:len(registered)] != registered
+        ):
             # Neither the literal command nor our expanded argv
             # prefix.
             return None
@@ -156,8 +169,10 @@ def complete_resume(
 
     if (
         cursor < 1
-        or command.suffix
-        or command.opening_quote not in (
+        or
+        command.suffix
+        or
+        command.opening_quote not in (
             '',
             "'",
             '"',
@@ -182,62 +197,66 @@ def complete_resume(
     }
     values: dict[str, str] = {}
     all_repos: bool = False
-    selector_seen: bool = False
-    completing_name: bool = False
     index: int = 1
 
     while index < len(words):
         word: str|None = words[index]
         if word in value_options:
             index += 1
-            if index >= len(words) or words[index] is None:
-                # The cursor is an option's value, or the value is
-                # absent. Dialog names are not valid suggestions
-                # here.
+            if index >= len(words):
+                return None
+
+            option_value: str|None = words[index]
+            if option_value is None:
+                # The cursor is an option value, not the selector.
                 return None
 
             option: str = word
-            if word == '-b':
+            if option == '-b':
                 option = '--harness'
-            values[option] = words[index]
+
+            values[option] = option_value
 
         elif word is None:
-            completing_name = not selector_seen
-            selector_seen = True
+            # Keep parsing: a later positional also disqualifies us.
+            pass
+
         elif word in (
             '-a',
             '--all-repos',
         ):
             all_repos = True
+
         elif word in (
             '--dry-run',
             '-h',
             '--help',
         ):
             pass
-        elif word.startswith('--') and '=' in word:
-            option: str
-            value: str
-            option, value = word.split('=', 1)
+
+        elif (
+            word.startswith('--')
+            and
+            '=' in word
+        ):
+            option, option_value = word.split('=', 1)
             if option not in value_options:
                 # Unknown options have unknown arity. Stop rather
                 # than guess which later word is the dialog selector.
                 return None
 
-            values[option] = value
+            values[option] = option_value
 
-        elif word.startswith('-'):
-            # This may be an incomplete flag; let flag completion
-            # run.
-            return None
         else:
-            selector_seen = True
+            # A complete positional on either side of the cursor
+            # already occupies the only selector. Leave unknown or
+            # incomplete flags to Xonsh's other completers too.
+            return None
 
         index += 1
 
-    if not completing_name or command.prefix.startswith('-'):
-        # A dialog selector already exists, or the cursor starts a
-        # flag. We own neither later positionals nor option names.
+    if command.prefix.startswith('-'):
+        # This is an option name, not the dialog selector.
         return None
 
     environment: dict[str, str]|None = None
@@ -273,7 +292,11 @@ def complete_resume(
             continue
 
         did: str = row['id']
-        if '--id' in values and did != values['--id']:
+        if (
+            '--id' in values
+            and
+            did != values['--id']
+        ):
             continue
 
         harness: str = row['harness']
@@ -309,10 +332,15 @@ def complete_resume(
     name: str
     for name in names:
         details: list[str] = groups[name]
-        literal_injection: bool = '$' in name or name.startswith('~')
+        literal_injection: bool = (
+            '$' in name
+            or
+            name.startswith('~')
+        )
         closing_quote_remains: bool = (
             bool(command.closing_quote)
-            and not command.is_after_closing_quote
+            and
+            not command.is_after_closing_quote
         )
         if literal_injection and closing_quote_remains:
             # @('literal') suppresses Xonsh's $ and ~ expansion. We
@@ -326,6 +354,7 @@ def complete_resume(
         for char in name:
             if char == quote:
                 escaped.append('\\' + char)
+
             else:
                 # JSON quotes each character and escapes controls and
                 # backslashes. Remove only its outer double quotes;
@@ -409,7 +438,11 @@ def _install_completion_order(xsh: XonshSession) -> None:
             )
             order: dict[str, int]|None = _resume_order.get()
             item: str|RichCompletion
-            if order and all(str(item) in order for item in results):
+            if (
+                order
+                and
+                all(str(item) in order for item in results)
+            ):
                 results = tuple(sorted(
                     results,
                     key=lambda item: order[str(item)],
@@ -456,6 +489,7 @@ def register_resume_completer(xsh: XonshSession) -> None:
     argv: list[str]|None = None
     if isinstance(alias, list):
         argv = list(alias)
+
     xsh.ctx['_aiskillz_completer_argv'] = argv
 
     remaining: dict[str, object] = dict(registry)
@@ -484,7 +518,8 @@ def unregister_resume_completer(xsh: XonshSession) -> None:
     original: object = xsh.ctx.pop('_aiskillz_sort_original', None)
     if (
         wrapper is not None
-        and Completer.complete_from_context is wrapper
+        and
+        Completer.complete_from_context is wrapper
     ):
         Completer.complete_from_context = cast(
             CompletionMethod, original,
@@ -499,9 +534,11 @@ def unregister_resume_completer(xsh: XonshSession) -> None:
     xsh.ctx.pop('_aiskillz_completer_argv', None)
     if (
         registry is not None
-        and registry.get('aiskillz_resume') is command
+        and
+        registry.get('aiskillz_resume') is command
     ):
         if previous is None:
             registry.pop('aiskillz_resume', None)
+
         else:
             registry['aiskillz_resume'] = previous
