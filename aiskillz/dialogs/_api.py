@@ -37,8 +37,11 @@ class _SessionReader(Protocol):
 
     - Each harness receives its root, exact cwd and source/archive
       flags.
-    - Heterogeneous JSON/SQLite fields stay in dict records; listing
-      fills the shared optional fields after the reader returns.
+
+    - Readers translate raw SQLite rows and JSON fields into dialog
+      dictionaries with `harness`, `id`, `name`, `cwd`, `source`
+      and `updated_at`. `list_dialogs()` fills missing `provider`,
+      `model` and `archived` fields with `None`.
 
     '''
 
@@ -69,26 +72,32 @@ def list_dialogs(
     List saved dialogs for library callers and `ai.dlogs`.
 
     Scope:
-    - `path` filters saved cwd; None searches all directories.
+    - `path` filters saved cwd; `None` searches all directories.
+
     - `harness=None` selects all harnesses; names and alias lists
       narrow it.
+
     - `all=True` overrides both harness and directory filters.
-    - `all_sources` includes child/noninteractive sources.
+
+    - `all_sources` includes child/noninteractive sources where
+      supported. Claude subagents remain excluded.
+
     - `include_archived` includes archived Codex/OpenCode rows, for
       example when explicitly recording a historical WKT relation.
 
     Results:
     - Deduplicate by `(harness, id)`, retaining the newest record.
     - Return newest first, with harness/ID tie-breakers.
-    - Keep exact names. Unknown provider/model/archive fields stay
-      None.
+    - Keep exact names; use `None` for unknown optional fields.
 
     Reader boundaries:
     - `environ` selects harness directories without changing
-      os.environ; Xonsh completion supplies its current shell
+      `os.environ`; Xonsh completion supplies its current shell
       environment here.
+
     - Implicit all-harness discovery skips a missing Codex database;
       an explicit Codex selection reports it. Invalid stores raise.
+
     - Harness files are read only; this call neither scans transcript
       directories for WKT evidence nor records relations.
 
@@ -96,7 +105,12 @@ def list_dialogs(
     environment: Mapping[str, str] = os.environ
     if environ is not None:
         environment = environ
-    discover_all: bool = all or harness is None
+
+    discover_all: bool = (
+        all
+        or
+        harness is None
+    )
     names: list[str]
     if discover_all:
         names = [
@@ -104,10 +118,13 @@ def list_dialogs(
             'opencode',
             'claude',
         ]
+
     elif isinstance(harness, str):
         names = [harness]
+
     else:
         names = list(harness)
+
     aliases: dict[str, str] = {
         'cx': 'codex',
         'cld': 'claude',
@@ -127,6 +144,7 @@ def list_dialogs(
     if unknown:
         invalid_names: list[str] = sorted(unknown)
         raise ValueError(f'Unknown harness: {invalid_names!r}')
+
     cwd: str|None = None
     if (
         not all
@@ -134,6 +152,7 @@ def list_dialogs(
         path is not None
     ):
         cwd = str(Path(path).expanduser().resolve())
+
     data: Path = Path(
         environment.get(
             'XDG_DATA_HOME',
@@ -160,9 +179,8 @@ def list_dialogs(
             )
         ),
     }
-    # All readers share the same positional and archive arguments.
-    # Reader records contain heterogeneous JSON/SQLite fields.
-    # Normalization below fills the public optional metadata fields.
+    # The reader protocol keeps harness-specific SQLite and JSON
+    # fields out of the public metadata normalization below.
     readers: dict[str, _SessionReader] = {
         'codex': codex_sessions,
         'opencode': opencode_sessions,
@@ -180,8 +198,11 @@ def list_dialogs(
             discover_all
         ):
             continue
+
         records.extend(readers[name](
-            home, cwd, all_sources or all,
+            home=home,
+            cwd=cwd,
+            all_sources=all_sources or all,
             include_archived=include_archived,
         ))
 
@@ -191,7 +212,11 @@ def list_dialogs(
         record.setdefault('provider', None)
         record.setdefault('model', None)
         record.setdefault('archived', None)
-        unique[record['harness'], record['id']] = record
+        unique[
+            record['harness'],
+            record['id'],
+        ] = record
+
     return sorted(
         unique.values(),
         key=lambda r: (
@@ -213,16 +238,20 @@ def get_dialog(
     '''
     Find a dialog by its opaque ID, optionally within one harness.
 
-    - Search eligible records through `list_dialogs(path=None)`; no
-      transcript, WKT enrichment or process launch is involved.
+    - Search through `list_dialogs(path=None)`. Claude may read logs
+      for metadata; no transcript is returned, no WKT history is
+      inspected and no process is launched.
+
     - `harness` accepts the same canonical names and aliases as
-      listing.
-    - Forward archive/source options and `environ` to those readers.
-    - Return the exact metadata record or None when no eligible ID
-      matches.
-    - Raise ValueError for an invalid ID or a cross-harness
+      listing. Forward archive/source options and `environ`.
+
+    - Return the exact metadata record or `None` when no eligible
+      ID matches.
+
+    - Raise `ValueError` for an invalid ID or a cross-harness
       collision; pass `harness` to disambiguate. Store errors
       propagate.
+
     - For many lookups, call `list_dialogs()` once and reuse its
       records.
 

@@ -338,16 +338,25 @@ def claude_sessions(
 
     - Restrict folders by encoded cwd when requested, then verify
       each record's actual original directory before returning it.
-    - Trust indexed metadata only while the index is at least as
-      fresh as the log; otherwise scan that log for its current
-      title.
+
+    - Ignore entries in `sessions-index.json` older than the log.
+      A fresh `isSidechain: true` excludes a child even if its
+      cached `projectPath` is unusable.
+
+    - Otherwise use a cached title and cwd only with a nonempty
+      `projectPath` string and a boolean `isSidechain` if present.
+      Fall back to the log when either field is malformed.
+
     - Prefer custom/AI title, last prompt, summary, then a bounded
       first prompt fallback. Returned metadata does not contain
       transcripts.
+
     - Decode JSONL one record at a time; skip malformed/non-object
       rows so one corrupt event cannot hide later metadata.
-    - Exclude subagent logs: their IDs are not standalone resume
-      targets.
+
+    - Read only top-level project logs. Nested subagent logs and
+      dialogs marked as sidechains are not standalone resume IDs.
+
     - Archive state is unknown in this format. The shared
       archive/source parameters do not broaden Claude's
       standalone-dialog selection.
@@ -357,6 +366,7 @@ def claude_sessions(
     folders: list[Path] = list(projects.glob('*'))
     if cwd is not None:
         folders = [projects / re.sub(r'[^a-zA-Z0-9]', '-', cwd)]
+
     result: list[dict] = []
     folder: Path
     for folder in folders:
@@ -374,10 +384,12 @@ def claude_sessions(
                     f'Unsupported Claude sessions index: '
                     f'{index_text!r}'
                 )
+
             item: object
             for item in indexed['entries']:
                 if not isinstance(item, dict):
                     continue
+
                 indexed_id: object = item.get('sessionId')
                 if (
                     isinstance(indexed_id, str)
@@ -385,25 +397,42 @@ def claude_sessions(
                     indexed_id
                 ):
                     entries[indexed_id] = item
+
+        # The nonrecursive glob already excludes the session's
+        # subagents directory. Store ancestors can share that name.
         paths: list[Path] = list(folder.glob('*.jsonl'))
         path: Path
         for path in paths:
             stat: stat_result = path.stat()
             entry: dict = entries.get(path.stem, {})
-            name: str = ''
-            owner: str = ''
-            did: str = path.stem
-            sidechain: bool = 'subagents' in path.parts
             if (
                 entry
                 and
-                isinstance(entry.get('projectPath'), str)
-                and
-                index.stat().st_mtime >= stat.st_mtime
+                index.stat().st_mtime < stat.st_mtime
             ):
-                project: object = entry.get('projectPath')
-                if isinstance(project, str):
-                    owner = project
+                entry = {}
+
+            # An unusable cached cwd does not make a known child
+            # resumable. Its log need not repeat the index flag.
+            indexed_sidechain: object = entry.get(
+                'isSidechain', False,
+            )
+            if indexed_sidechain is True:
+                continue
+
+            name: str = ''
+            owner: str = ''
+            did: str = path.stem
+            sidechain: bool = False
+            project: object = entry.get('projectPath')
+            if (
+                isinstance(project, str)
+                and
+                project
+                and
+                indexed_sidechain is False
+            ):
+                owner = project
                 field: str
                 for field in (
                     'customTitle',
@@ -420,18 +449,18 @@ def claude_sessions(
                     ):
                         name = title
                         break
-                sidechain = entry.get('isSidechain', sidechain)
+
             else:
                 custom: str = ''
                 summary: str = ''
                 prompt: str = ''
                 last_prompt: str = ''
                 stream: BinaryIO
-                with path.open('rb') as stream:
+                with path.open(mode='rb') as stream:
                     line: bytes
                     for line in stream:
                         try:
-                            event: dict = json.loads(
+                            event: object = json.loads(
                                 line.decode('utf-8'),
                             )
 
@@ -444,6 +473,7 @@ def claude_sessions(
 
                         if not isinstance(event, dict):
                             continue
+
                         if not owner:
                             directory: object = event.get('cwd')
                             if isinstance(directory, str):
@@ -456,27 +486,33 @@ def claude_sessions(
                             identity
                         ):
                             did = identity
-                        sidechain = (
-                            sidechain
-                            or bool(event.get('isSidechain'))
-                        )
-                        kind: str = event.get('type', '')
+
+                        # Only JSON true marks a sidechain. A later
+                        # false event cannot undo an earlier marker.
+                        if event.get('isSidechain') is True:
+                            sidechain = True
+
+                        kind: object = event.get('type')
                         if kind == 'custom-title':
                             title: object = event.get('customTitle')
                             if isinstance(title, str):
                                 custom = title
+
                         elif kind == 'ai-title':
                             title = event.get('aiTitle')
                             if isinstance(title, str):
                                 custom = title
+
                         elif kind == 'last-prompt':
                             title = event.get('lastPrompt')
                             if isinstance(title, str):
                                 last_prompt = title
+
                         elif kind == 'summary':
                             title = event.get('summary')
                             if isinstance(title, str):
                                 summary = title
+
                         elif (
                             kind == 'user'
                             and
@@ -486,6 +522,7 @@ def claude_sessions(
                             content: object = ''
                             if isinstance(message, dict):
                                 content = message.get('content', '')
+
                             if isinstance(content, str):
                                 prompt = content[
                                     :_CLAUDE_PROMPT_FALLBACK_LENGTH
@@ -504,9 +541,11 @@ def claude_sessions(
                 owner != cwd
             ):
                 continue
+
             if sidechain:
                 # Claude subagent logs are not standalone resume IDs.
                 continue
+
             result.append(
                 {
                     'harness': 'claude',

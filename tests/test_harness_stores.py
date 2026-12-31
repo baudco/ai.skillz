@@ -1095,6 +1095,138 @@ class HarnessStoresTests(unittest.TestCase):
             [],
         )
 
+    def test_claude_store_below_subagents_directory(self) -> None:
+        '''
+        Only the Claude project layout identifies nested children.
+
+        - Looking for `subagents` anywhere in the absolute path
+          hid standalone logs when an ancestor had that name, even
+          with a fresh `isSidechain: false` entry.
+
+        - Put the store below that ancestor. Move the index ten
+          seconds ahead of and behind the log. Distinct titles
+          prove both the cached and fallback paths were read.
+
+        - Place a genuine nested child without a sidechain flag
+          beside the parent. Even with all sources enabled, only
+          the parent may appear.
+
+        '''
+        self.claude = self.root / 'subagents/claude'
+        log: Path = self.seed_claude(name='Log title')
+        cwd: str = str(self.repo)
+        child: Path = log.parent / 'claude-id/subagents/agent.jsonl'
+        child.parent.mkdir(parents=True)
+        child.write_text(json.dumps({
+            'sessionId': 'child',
+            'cwd': cwd,
+        }))
+        index: Path = log.parent / 'sessions-index.json'
+        index.write_text(json.dumps({'entries': [{
+            'sessionId': 'claude-id',
+            'summary': 'Indexed title',
+            'projectPath': cwd,
+            'isSidechain': False,
+        }]}))
+        offset: int
+        title: str
+        for offset, title in (
+            (10, 'Indexed title'),
+            (-10, 'Log title'),
+        ):
+            with self.subTest(offset=offset):
+                stamp: float = log.stat().st_mtime + offset
+                os.utime(index, (stamp, stamp))
+                rows: list[dict] = list_dialogs(
+                    path=cwd,
+                    harness='claude',
+                    all_sources=True,
+                    environ={'CLAUDE_CONFIG_DIR': str(self.claude)},
+                )
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['id'], 'claude-id')
+                self.assertEqual(rows[0]['name'], title)
+
+    def test_claude_invalid_cache_falls_back_to_log(self) -> None:
+        '''
+        A fresh Claude index still needs usable scope metadata.
+
+        - An empty `projectPath` used to suppress a real log cwd.
+          A string `isSidechain` of `false` hid a standalone dialog
+          because a nonempty string is truthy.
+
+        - Put each bad value into a newer index. Exact-cwd lookup
+          must recover the log title and ID, not the indexed title.
+
+        - A fresh `true` must exclude the child even if its cached
+          cwd is empty and the log has no flag. Move the index ten
+          seconds behind the same log to prove a stale flag cannot
+          suppress a standalone dialog.
+
+        '''
+        log: Path = self.seed_claude(name='Log title')
+        index: Path = log.parent / 'sessions-index.json'
+        stamp: float = log.stat().st_mtime + 10
+        cwd: str = str(self.repo)
+        project: str
+        sidechain: str|bool
+        for project, sidechain in (
+            ('', False),
+            (cwd, 'false'),
+            (cwd, True),
+            ('', True),
+        ):
+            with self.subTest(project=project, flag=sidechain):
+                index.write_text(json.dumps({'entries': [{
+                    'sessionId': 'claude-id',
+                    'summary': 'Index title',
+                    'projectPath': project,
+                    'isSidechain': sidechain,
+                }]}))
+                os.utime(index, (stamp, stamp))
+                rows: list[dict] = list_dialogs(
+                    path=cwd, harness='cld',
+                )
+                if sidechain is True:
+                    self.assertEqual(rows, [])
+                    stale: float = log.stat().st_mtime - 10
+                    os.utime(index, (stale, stale))
+                    rows = list_dialogs(path=cwd, harness='cld')
+
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['id'], 'claude-id')
+                self.assertEqual(rows[0]['name'], 'Log title')
+
+    def test_claude_log_requires_boolean_sidechain(self) -> None:
+        '''
+        Require JSON `true` to mark a Claude log as a subagent.
+
+        - The string `false` used to exclude the entire log. Append
+          that event and require the original dialog to stay visible.
+
+        - Then append true followed by false. The genuine subagent
+          marker must still exclude the log even with all sources.
+
+        '''
+        log: Path = self.seed_claude()
+        stream: TextIO
+        with log.open(mode='a') as stream:
+            stream.write('{"isSidechain":"false"}\n')
+
+        rows: list[dict] = list_dialogs(
+            path=self.repo, harness='cld',
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], 'claude-id')
+        with log.open(mode='a') as stream:
+            stream.write(
+                '{"isSidechain":true}\n{"isSidechain":false}\n',
+            )
+
+        self.assertEqual(list_dialogs(
+            path=self.repo, harness='cld', all_sources=True,
+        ), [])
+
     def test_claude_fresh_index_and_stale_rename(self) -> None:
         '''
         A stale Claude index must not hide a newer session rename.

@@ -565,7 +565,11 @@ same harness stores as the discovery APIs.
   first-prompt excerpt.
 - Malformed log events: skip partial JSON and invalid field values.
   Invalid IDs keep the filename fallback; valid later metadata wins.
-- Invalid cached cwd: read the log instead.
+- A fresh `isSidechain: true` excludes a child even if `projectPath`
+  is empty. Ignore stale entries. Otherwise read the log if the
+  cached cwd is empty or not a string, or `isSidechain` is not a
+  boolean. Only boolean `true` in a log marks a subagent; a string
+  such as `"false"` does not.
 - Missing or empty storage: no records returned.
 - Scope: subagent logs are excluded; their IDs are not independent
   interactive resume targets. Archive status is unknown (`None`).
