@@ -67,18 +67,20 @@ class WktLookup:
         Return saved relation paths, including unavailable WKTs.
 
         - Populate this repository's caches through `roots()` first.
-        - Return a copy from WktLookup.recorded_relations, or an
-          empty set when saved cwd cannot identify the Git
-          repository.
-        - Listing/resume use these paths to explain unavailable
-          relations; use `roots()` for verified launch-directory
-          candidates.
+
+        - Return a copy from `WktLookup.recorded_relations`, or an
+          empty set when saved cwd cannot identify the repository.
+
+        - Listing and resume use these paths to explain unavailable
+          relations. `roots(infer_from_cwd=False)` returns only
+          verified associations, never launch instructions.
 
         '''
         self.roots(cwd, harness, dialog_id)
         paths: tuple[str, ...] = self.locations.get(cwd, ())
         if len(paths) != 3:
             return set()
+
         records: dict[tuple[str, str], set[str]] = (
             self.recorded_relations.get(paths[2], {})
         )
@@ -92,28 +94,37 @@ class WktLookup:
         cwd: str,
         harness: str = '',
         dialog_id: str = '',
+        *,
+        infer_from_cwd: bool = True,
     ) -> set[str]:
         '''
         Find verified WKTs for a dialog's saved directory.
 
         - Cache the Git location by cwd and read each repository
           once.
+
         - Prefer a recorded `(harness, dialog_id)` relation,
           including an empty set when its WKT is no longer
           registered.
-        - With no relation, return the linked checkout containing
-          saved cwd.
-        - Return an empty set for the main checkout or an unusable
-          cwd.
+
+        - With no relation, infer the linked checkout containing
+          saved cwd for display. `resume_target()` disables this
+          fallback so an inferred root cannot trigger a warning.
+
+        - Return an empty set for the main checkout without a
+          relation or an unusable cwd.
+
         - These paths describe recorded use, not a running agent's
           cwd.
 
         '''
         if cwd not in self.locations:
             self.locations[cwd] = checkout_location(cwd)
+
         paths: tuple[str, ...] = self.locations[cwd]
         if len(paths) != 3:
             return set()
+
         common: str = paths[2]
         if (
             harness
@@ -122,6 +133,7 @@ class WktLookup:
         ):
             if common not in self.relations:
                 self.relations[common] = self._read(cwd, common)
+
             key: tuple[str, str] = (
                 harness,
                 dialog_id,
@@ -129,8 +141,13 @@ class WktLookup:
             if key in self.relations[common]:
                 return set(self.relations[common][key])
 
-        if paths[1] == common:
+        if (
+            not infer_from_cwd
+            or
+            paths[1] == common
+        ):
             return set()
+
         return {paths[0]}
 
     def has_relation(
@@ -145,8 +162,8 @@ class WktLookup:
         - Populate WktLookup.relations through `roots()` first.
         - An entry with an empty WKT set still counts: it preserves
           the recorded dialog identity after removal of the worktree.
-        - `resume_target()` uses this to warn before falling back to
-          saved cwd. Missing Git-location information returns False.
+        - `resume_target()` uses this to warn about a removed WKT.
+          Missing Git-location information returns False.
 
         '''
         self.roots(cwd, harness, dialog_id)

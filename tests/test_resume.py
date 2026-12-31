@@ -8,6 +8,7 @@ Check name and ID resume selection without starting real harnesses.
 '''
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -137,7 +138,7 @@ def test_resume_id_precedes_name_and_refuses_id_collisions(
 
     monkeypatch.setattr(_resume.dialogs, 'list_dialogs', listing)
     monkeypatch.setattr(
-        _resume.WktLookup, 'roots', lambda *args: set(),
+        _resume.WktLookup, 'roots', Mock(return_value=set()),
     )
     assert resume_main([
         'shared-id',
@@ -413,45 +414,280 @@ def test_copied_short_name_must_identify_one_dialog(
         _resume.resume_target(label)
 
 
-def test_recorded_wkt_or_explicit_cwd_controls_launch(
+@pytest.mark.parametrize(
+    'all_repos', [False, True], ids=['repo', 'all-repos'],
+)
+def test_search_scope_does_not_choose_launch_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    all_repos: bool,
+) -> None:
+    '''
+    Resume in the saved cwd even when a recorded WKT differs.
+
+    - A single live WKT used to redirect the child. Give the CLI
+      three distinct paths: invocation cwd, saved cwd and WKT.
+
+    - Select the same dialog with `--repo` and `-a`. Verify the
+      discovery filter, the dry run and the simulated child cwd.
+      The WKT belongs in a warning, not in the launch command.
+
+    - Only `--cwd .` requests the invocation directory. It must
+      bypass WKT lookup and leave the saved path intact.
+
+    '''
+    monkeypatch.chdir(tmp_path)
+    saved: Path = tmp_path / 'saved'
+    saved.mkdir()
+    wkt: Path = tmp_path / 'feature'
+    wkt.mkdir()
+    row: dict[str, str] = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'codex',
+        'cwd': str(saved),
+    }
+    listing: Mock = Mock(return_value=[row])
+    monkeypatch.setattr(_resume.dialogs, 'list_dialogs', listing)
+    lookup: Mock = Mock(return_value={str(wkt)})
+    monkeypatch.setattr(_resume.WktLookup, 'roots', lookup)
+    monkeypatch.setattr(
+        'aiskillz.cli.shutil.which', Mock(return_value='/bin/codex'),
+    )
+    launch: Mock = Mock(return_value=SimpleNamespace(returncode=0))
+    monkeypatch.setattr('aiskillz.cli.subprocess.run', launch)
+    argv: list[str] = ['Feature']
+    if all_repos:
+        argv.append('-a')
+
+    else:
+        argv.extend(['--repo', str(saved)])
+
+    assert resume_main(argv=[*argv, '--dry-run']) == 0
+    scope: str|None = None if all_repos else str(saved)
+    assert listing.call_args.kwargs['path'] == scope
+    preview: ResumeTarget = json.loads(capsys.readouterr().out)
+    assert preview['cwd'] == preview['saved_cwd'] == str(saved)
+    assert str(wkt) in preview['warnings'][0]
+    launch.assert_not_called()
+
+    assert resume_main(argv=argv) == 0
+    launch.assert_called_once_with(
+        ['codex', 'resume', 'id'], cwd=str(saved), check=False,
+    )
+    diagnostic: str = capsys.readouterr().err
+    assert str(wkt) in diagnostic
+    assert str(saved) in diagnostic
+    lookup.reset_mock()
+    assert resume_main(argv=[*argv, '--cwd', '.', '--dry-run']) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview['cwd'] == str(tmp_path)
+    assert preview['saved_cwd'] == str(saved)
+    assert 'warnings' not in preview
+    lookup.assert_not_called()
+
+
+def test_multiple_wkts_are_advisory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     '''
-    A dialog may start in main and later move to a linked WKT.
+    Keep the saved cwd when several owner records match a dialog.
 
-    - Supply a recorded WKT path and verify it wins over saved cwd.
-    - Several paths must warn and use saved cwd rather than block
-      resume or choose an arbitrary worktree. --cwd still overrides.
+    - A live association previously authorized a redirect. Neither
+      lookup order nor ambiguity should decide where to launch.
+
+    - Return two live paths and check that `resume_target()` warns
+      without choosing either. An explicit choice still wins.
 
     '''
     wkt: Path = tmp_path / 'feature'
     wkt.mkdir()
     other: Path = tmp_path / 'other'
     other.mkdir()
-    row: dict = {
+    row: dict[str, str] = {
         'name': 'Feature',
         'id': 'id',
         'harness': 'codex',
         'cwd': str(tmp_path),
     }
     monkeypatch.setattr(
-        _resume.dialogs, 'list_dialogs',
-        lambda **kwargs: [row],
+        _resume.dialogs, 'list_dialogs', Mock(return_value=[row]),
     )
-    lookup: Mock = Mock(return_value={str(wkt)})
+    lookup: Mock = Mock(return_value={str(wkt), str(other)})
     monkeypatch.setattr(_resume.WktLookup, 'roots', lookup)
-    assert _resume.resume_target('Feature')['cwd'] == str(wkt)
-    lookup.return_value = {
-        str(wkt),
-        str(other),
-    }
     target: ResumeTarget = _resume.resume_target(name='Feature')
     assert target['cwd'] == str(tmp_path)
     assert 'Several WKTs' in target['warnings'][0]
     assert _resume.resume_target(
-        'Feature', cwd=str(other),
+        name='Feature', cwd=str(other),
     )['cwd'] == str(other)
+
+
+def test_missing_saved_cwd_requires_explicit_choice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    '''
+    Never substitute a live WKT for an unusable saved directory.
+
+    - A dialog with a missing saved cwd could launch elsewhere
+      because `resume_target()` checked the WKT instead. Supply
+      a live match and a deleted path while searching with `-a`.
+
+    - Check the CLI error identifies the missing path and requires
+      `--cwd` before any launch. Choosing the WKT explicitly works
+      without replacing the saved path in the returned record.
+
+    '''
+    missing: Path = tmp_path / 'gone'
+    row: dict[str, str] = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'claude',
+        'cwd': str(missing),
+    }
+    monkeypatch.setattr(
+        _resume.dialogs, 'list_dialogs', Mock(return_value=[row]),
+    )
+    lookup: Mock = Mock(return_value={str(tmp_path)})
+    monkeypatch.setattr(_resume.WktLookup, 'roots', lookup)
+    launch: Mock = Mock(return_value=SimpleNamespace(returncode=0))
+    monkeypatch.setattr('aiskillz.cli.subprocess.run', launch)
+    monkeypatch.setattr(
+        'aiskillz.cli.shutil.which',
+        Mock(return_value='/bin/claude'),
+    )
+    failure: pytest.ExceptionInfo[SystemExit]
+    with pytest.raises(SystemExit) as failure:
+        resume_main(argv=['Feature', '-a'])
+
+    assert failure.value.code == 1
+    diagnostic: str = capsys.readouterr().err
+    assert str(missing) in diagnostic
+    assert '--cwd' in diagnostic
+    launch.assert_not_called()
+    target: ResumeTarget = _resume.resume_target(
+        name='Feature', all_repos=True, cwd=str(tmp_path),
+    )
+    assert target['cwd'] == str(tmp_path)
+    assert target['saved_cwd'] == str(missing)
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'dry_run', [True, False], ids=['preview', 'launch'],
+)
+def test_resume_requires_directory_search_permission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    dry_run: bool,
+) -> None:
+    '''
+    Reject a saved cwd the child cannot enter, even in a dry run.
+
+    - Mode 0600 permits reading the directory but not searching it.
+      `Path.is_dir()` still succeeded, so preview accepted a cwd
+      that failed at launch without suggesting `--cwd`.
+
+    - Exercise both CLI paths with a real permission denial. Check
+      the diagnostic and that neither path reaches the child runner.
+      An explicit `--cwd .` must still launch from the caller's cwd.
+
+    '''
+    monkeypatch.chdir(tmp_path)
+    closed: Path = tmp_path / 'closed'
+    closed.mkdir()
+    row: dict[str, str] = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'claude',
+        'cwd': str(closed),
+    }
+    monkeypatch.setattr(
+        _resume.dialogs, 'list_dialogs', Mock(return_value=[row]),
+    )
+    monkeypatch.setattr(
+        'aiskillz.cli.shutil.which',
+        Mock(return_value='/bin/claude'),
+    )
+    launch: Mock = Mock(return_value=SimpleNamespace(returncode=0))
+    # Replace only the CLI runner, not Git's subprocess calls.
+    monkeypatch.setattr(
+        'aiskillz.cli.subprocess', SimpleNamespace(run=launch),
+    )
+    argv: list[str] = ['Feature', '-a']
+    if dry_run:
+        argv.append('--dry-run')
+
+    closed.chmod(mode=0o600)
+    try:
+        if os.access(path=closed, mode=os.X_OK):
+            pytest.skip('This user can still search mode 0600')
+
+        assert closed.is_dir()
+        failure: pytest.ExceptionInfo[SystemExit]
+        with pytest.raises(SystemExit) as failure:
+            resume_main(argv)
+
+        assert failure.value.code == 1
+        diagnostic: str = capsys.readouterr().err
+        assert str(closed) in diagnostic
+        assert 'search permission' in diagnostic
+        assert 'Use --cwd' in diagnostic
+        launch.assert_not_called()
+        assert resume_main(argv=['Feature', '-a', '--cwd', '.']) == 0
+        launch.assert_called_once_with(
+            ['claude', '--resume', 'id'],
+            cwd=str(tmp_path),
+            check=False,
+        )
+    finally:
+        closed.chmod(mode=0o700)
+
+
+def test_resume_here_requires_a_deliberate_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    '''
+    Do not mistake incomplete cwd metadata for a request to run here.
+
+    - Resolving a saved `.` or an empty `--cwd` used to select the
+      invocation directory. Give both paths an existing base so
+      checking directory existence alone cannot pass this test.
+
+    - Reject both implicit choices. A matching recorded WKT should
+      add no warning and a missing override must not fall back to
+      that valid saved cwd.
+
+    '''
+    monkeypatch.chdir(tmp_path)
+    row: dict[str, str] = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'opencode',
+        'cwd': '.',
+    }
+    monkeypatch.setattr(
+        _resume.dialogs, 'list_dialogs', Mock(return_value=[row]),
+    )
+    lookup: Mock = Mock(return_value={str(tmp_path)})
+    monkeypatch.setattr(_resume.WktLookup, 'roots', lookup)
+    with pytest.raises(ValueError, match='Use --cwd'):
+        _resume.resume_target(name='Feature', all_repos=True)
+
+    row['cwd'] = str(tmp_path)
+    target: ResumeTarget = _resume.resume_target(name='Feature')
+    assert target['cwd'] == str(tmp_path)
+    assert 'warnings' not in target
+    override: str
+    for override in ('', 'missing'):
+        with pytest.raises(ValueError, match='Use --cwd'):
+            _resume.resume_target(name='Feature', cwd=override)
 
 
 @pytest.mark.parametrize(

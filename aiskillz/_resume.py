@@ -5,19 +5,20 @@
 '''
 Resolve a dialog name or ID to a harness command and directory.
 
-`cli.resume_main()` selects a dialog through `dialogs.list_dialogs()`
-and calls `resume_target()` before launching a child process. The
-worktree lookup is shared with `ai.dlogs`, so an active recorded WKT
-can replace a harness's older saved cwd. Resolution does not start a
-harness; the explicit capability probe is a separate operation. WKT
-indexing is optional metadata, never a prerequisite for resume.
-Lookup failures warn and use saved cwd; only an unusable launch
-directory requires the caller to provide --cwd.
+`cli.resume_main()` calls `resume_target()` to select a record from
+`dialogs.list_dialogs()` and construct a launch. Resolution never
+starts or probes a harness. The CLI owns the child process; library
+callers may probe capabilities separately.
+
+The harness's saved cwd determines where to start unless the caller
+supplies `--cwd`. `WktLookup` provides context for warnings and the
+`ai.dlogs` WKT column, never a replacement launch directory.
 
 '''
 
 from pathlib import Path
 from collections.abc import Mapping
+import os
 import re
 import subprocess
 from typing import (
@@ -49,8 +50,8 @@ class ResumeTarget(TypedDict):
     - `argv` holds literal process arguments. `cwd` is the absolute
       launch directory; `saved_cwd` preserves the harness value.
 
-    - Optional `warnings` explain WKT fallback. The caller retains
-      launch authority even when the directory is usable.
+    - Optional `warnings` describe WKT metadata, not instructions
+      to change directory. The caller decides whether to launch.
 
     '''
 
@@ -124,15 +125,17 @@ def resume_target(
       ambiguous names or cross-harness IDs.
 
     Launch directory:
-    - Explicit `cwd`, then one available registered WKT, then saved
-      cwd.
-    - Unavailable, ambiguous or unreadable WKT metadata adds
-      warnings; indexing alone never prevents resume.
-    - An unusable final directory requires an explicit `cwd`
-      override.
-    - Orchestrating callers validate and supply their intended repo;
-      an interactive fallback does not authorize another launch
-      context.
+    - Use the harness's saved cwd, not the search scope or a WKT.
+      This is not necessarily the last directory an agent used.
+
+    - Explicit `cwd` overrides the saved directory and bypasses WKT
+      lookup. Resolve relative overrides from the invocation cwd.
+
+    - Require a directory the child can enter, even for a dry run.
+      Conflicting or unavailable WKT metadata only adds warnings.
+
+    - Orchestrating callers must validate and supply their intended
+      launch directory; a dialog match does not authorize it.
 
     Process boundary:
     - Return argv, saved cwd, launch cwd and optional warning
@@ -271,77 +274,43 @@ def resume_target(
             did,
         ]
 
-    saved: str = selected.get('cwd', '')
-    if (
-        cwd is None
-        and
-        not saved
-    ):
-        raise ValueError(
-            f'Dialog has no saved cwd; use --cwd: '
-            f'name={dialog_name!r}, id={did!r}, '
-            f'harness={provider!r}, saved_cwd={saved!r}'
-        )
+    raw_cwd: object = selected.get('cwd')
+    saved: str = raw_cwd if isinstance(raw_cwd, str) else ''
+    requested: str = saved if cwd is None else cwd
+    try:
+        # Path('') means the invocation cwd. Only an explicit
+        # relative override such as --cwd . may use that base.
+        if not requested:
+            raise ValueError('empty directory')
 
-    notices: list[str] = []
-    if cwd is not None:
-        directory: Path = Path(cwd).expanduser().resolve()
-    else:
-        directory = Path(saved).expanduser().resolve()
-        lookup: WktLookup = WktLookup()
-        try:
-            roots: set[str] = lookup.roots(saved, provider, did)
-            if len(roots) == 1:
-                recorded_cwd: Path = Path(
-                    next(iter(roots)),
-                ).resolve()
-                if recorded_cwd.is_dir():
-                    directory = recorded_cwd
-                else:
-                    recorded_path: str = str(recorded_cwd)
-                    notices.append(
-                        f'Recorded WKT directory is missing: '
-                        f'{recorded_path!r}; '
-                        f'dialog={dialog_name!r}, id={did!r}'
-                    )
-            elif len(roots) > 1:
-                notices.append(
-                    f'Several WKTs match this dialog; '
-                    f'using saved cwd: name={dialog_name!r}, '
-                    f'id={did!r}, roots={roots!r}'
-                )
-            elif lookup.has_relation(saved, provider, did):
-                recorded: set[str] = lookup.recorded_roots(
-                    saved, provider, did,
-                )
-                path: str
-                paths: str = ', '.join(
-                    repr(path) for path in sorted(recorded)
-                )
-                notices.append(
-                    f'Recorded WKT is no longer available: {paths}'
-                )
-        except (
-            OSError,
-            ValueError,
-        ) as error:
-            notices.append(
-                f'Cannot read WKT metadata: {error}; '
-                f'dialog={dialog_name!r}, id={did!r}, '
-                f'harness={provider!r}'
-            )
-        if notices:
-            launch_cwd: str = str(directory)
-            notices.append(f'Resuming in saved cwd: {launch_cwd!r}')
+        directory: Path = Path(requested).expanduser()
+        if (
+            cwd is None
+            and
+            not directory.is_absolute()
+        ):
+            raise ValueError('saved cwd must be absolute')
 
-    if not directory.is_dir():
-        invalid_directory: str = str(directory)
+        directory = directory.resolve(strict=True)
+        if not directory.is_dir():
+            raise NotADirectoryError(requested)
+
+        # Stat can succeed without permission to enter the final
+        # directory. Check search access before preview or launch.
+        if not os.access(path=directory, mode=os.X_OK):
+            raise PermissionError('no search permission')
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as error:
+        source: str = 'saved cwd' if cwd is None else '--cwd'
         raise ValueError(
-            f'Launch directory is missing: {invalid_directory!r}; '
+            f'Cannot use {source} {requested!r}: {error!r}; '
             f'dialog={dialog_name!r}, id={did!r}, '
             f'harness={provider!r}\n'
             f'Use --cwd to choose an existing directory.'
-        )
+        ) from error
 
     target: ResumeTarget = {
         'name': dialog_name,
@@ -352,7 +321,78 @@ def resume_target(
         'argv': commands[provider],
     }
 
-    if notices:
-        target['warnings'] = notices
+    if cwd is None:
+        warning: str|None = _wkt_warning(target)
+        if warning:
+            launch_cwd: str = str(directory)
+            target['warnings'] = [
+                warning,
+                f'Resuming in saved cwd: {launch_cwd!r}',
+            ]
 
     return target
+
+
+def _wkt_warning(target: ResumeTarget) -> str|None:
+    '''
+    Explain recorded WKT evidence after choosing the saved cwd.
+
+    - A relation records work in a checkout, not the last cwd of
+      the harness. Report a different root without launching there.
+
+    - Ignore enclosing checkouts inferred for `ai.dlogs` display.
+      Only recorded paths and lookup failures merit a warning.
+
+    '''
+    cwd: str = target['cwd']
+    harness: str = target['harness']
+    dialog_id: str = target['id']
+    name: str = target['name']
+    context: str = (
+        f'dialog={name!r}, id={dialog_id!r}, harness={harness!r}'
+    )
+    lookup: WktLookup = WktLookup()
+    try:
+        roots: set[str] = lookup.roots(
+            cwd, harness, dialog_id, infer_from_cwd=False,
+        )
+        if len(roots) == 1:
+            root: str = next(iter(roots))
+            # A registered WKT can disappear after lookup.
+            if not Path(root).is_dir():
+                return (
+                    f'Recorded WKT directory is missing: {root!r}; '
+                    f'{context}'
+                )
+
+            if root != cwd:
+                return (
+                    f'Recorded WKT differs from saved cwd: '
+                    f'{root!r}; {context}'
+                )
+
+        elif len(roots) > 1:
+            return (
+                f'Several WKTs match this dialog: {roots!r}; '
+                f'{context}'
+            )
+
+        elif lookup.has_relation(cwd, harness, dialog_id):
+            recorded: set[str] = lookup.recorded_roots(
+                cwd, harness, dialog_id,
+            )
+            path: str
+            paths: str = ', '.join(
+                repr(path) for path in sorted(recorded)
+            )
+            return (
+                f'Recorded WKT is no longer available: {paths}; '
+                f'{context}'
+            )
+    except (
+        OSError,
+        ValueError,
+    ) as error:
+        return f'Cannot read WKT metadata: {error!r}; {context}'
+
+    return None

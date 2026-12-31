@@ -28,8 +28,10 @@ The dependency direction is `dialogs -> wkt -> git`. The CLI calls
 the dialog API and WKT lookup; neither package layer imports the
 CLI. Git subprocess calls are isolated in `git._commands`, making
 their replacement with a library a separate change.
-`_resume.resume_target()` joins dialog metadata and WKT lookup;
-`cli.resume_main()` alone starts the harness child process.
+`_resume.resume_target()` builds a `ResumeTarget` from the dialog's
+saved cwd or the caller's explicit `cwd` override. WKT lookup can
+add warnings, never redirect the launch. `cli.resume_main()` alone
+starts the harness child process.
 
 A WKT relation records a dialog's use of a worktree. The
 `owner.json` token controls `/open-wkt` lifecycle management and

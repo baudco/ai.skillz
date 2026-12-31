@@ -71,6 +71,66 @@ class DialogWorktreeTests(unittest.TestCase):
         }))
         return root
 
+    def test_wkt_labels_do_not_redirect_resume(self) -> None:
+        '''
+        Keep a nested saved cwd even after recording another WKT.
+
+        - Resume used to launch at the enclosing checkout root or
+          at a recorded WKT, losing the saved subdirectory.
+
+        - Show the inferred root in `format_dialog_table()` but
+          keep the nested launch cwd without warnings. Record a
+          different WKT and verify the label changes, not the cwd.
+
+        - `resume_target()` must report the conflicting path and
+          accept it as a launch directory only on explicit request.
+
+        '''
+        from aiskillz import (
+            ResumeTarget,
+            record_wkt_relation,
+            resume_target,
+        )
+        from aiskillz.cli import format_dialog_table
+
+        linked: Path = self.linked(name='feature', dialog={})
+        nested: Path = linked / 'src'
+        nested.mkdir()
+        row: dict[str, str] = {
+            'name': 'Build',
+            'harness': 'claude',
+            'id': 'nested',
+            'cwd': str(nested),
+        }
+        table: str = format_dialog_table(sessions=[row])
+        self.assertTrue(table.splitlines()[-1].endswith('feature'))
+        with patch(
+            'aiskillz._resume.dialogs.list_dialogs',
+            return_value=[row],
+        ):
+            target: ResumeTarget = resume_target(name='nested')
+            self.assertEqual(target['cwd'], str(nested))
+            self.assertNotIn('warnings', target)
+            other: Path = self.linked(name='review', dialog={})
+            record_wkt_relation(
+                repo=str(self.root),
+                harness='claude',
+                dialog_id='nested',
+                wkt=str(other),
+            )
+            table = format_dialog_table(sessions=[row])
+            self.assertTrue(
+                table.splitlines()[-1].endswith('review'),
+            )
+            target = resume_target(name='nested')
+            self.assertEqual(target['saved_cwd'], str(nested))
+            self.assertEqual(target['cwd'], str(nested))
+            self.assertIn(str(other), target['warnings'][0])
+            target = resume_target(name='nested', cwd=str(other))
+            self.assertEqual(target['cwd'], str(other))
+            self.assertEqual(target['saved_cwd'], str(nested))
+            self.assertNotIn('warnings', target)
+
     def test_removed_relation_warns_and_resumes_saved_checkout(
         self,
     ) -> None:

@@ -490,8 +490,8 @@ def resume_main(argv: list[str]|None = None) -> int:
     - Let Codex use its normal server policy. A supported
       `--no-daemon` flag does not mean standalone mode is needed.
 
-    - Print resolution warnings without blocking a valid saved-cwd
-      fallback merely because optional WKT metadata is unavailable.
+    - Print WKT warnings without changing the saved launch cwd.
+      Only an explicit `--cwd` overrides the harness's directory.
 
     - `--dry-run` prints exact argv and cwd without running a
       harness command.
@@ -528,7 +528,8 @@ def resume_main(argv: list[str]|None = None) -> int:
     parser.add_argument('-a', '--all-repos', action='store_true')
     parser.add_argument('--id', help='narrow duplicate names by ID')
     parser.add_argument(
-        '--cwd', help='override the harness launch directory',
+        '--cwd',
+        help='override the saved cwd; use . to resume here',
     )
     parser.add_argument('--dry-run', action='store_true')
     args: argparse.Namespace = parser.parse_args(argv)

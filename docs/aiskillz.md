@@ -445,27 +445,37 @@ ai.resume 'Quick availability check' -b oc
 ai.resume 'shared name' -a --id ses_example
 ```
 
-**WKT indexing is optional metadata, never a prerequisite for
-resuming a dialog.** Missing, stale, ambiguous or unreadable WKT
-relations must not prevent launch in an existing saved cwd or an
-explicit `--cwd`. Warnings explain fallback; they do not require
-you to repair the index before continuing your dialog.
+**The harness starts in the dialog's saved cwd unless you supply
+`--cwd PATH`.** This is the directory reported by the harness, not
+necessarily the last directory an agent used. `--repo` and `-a`
+only change which dialogs are searched. Your shell stays put.
 
-When one active WKT is recorded for that dialog, the harness starts
-there. Otherwise it starts in the dialog's saved cwd. If several
-WKTs match, resume warns and uses the saved cwd. Use `--cwd PATH`
-to choose a launch directory explicitly. The wrapper
-passes an argv list directly to `codex resume ID`,
+For example, from another checkout, compare the saved directory
+with an explicit request to resume here:
+
+```xsh
+ai.resume ses_example -a --dry-run
+ai.resume ses_example -a --cwd . --dry-run
+```
+
+Compare `saved_cwd` and `cwd` in the JSON. Remove `--dry-run` to
+launch. If the saved cwd is missing or unusable, resume stops and
+asks for `--cwd` rather than guessing another directory. A relative
+override starts from the directory where you invoked `ai.resume`.
+It changes only the launch, not the saved WKT relation.
+
+**WKT associations are advisory.** A recorded worktree describes
+where a dialog has worked, not where it must resume. Without an
+override, `ai.resume` warns if a recorded WKT differs from the
+saved cwd, several WKTs match, or metadata is unreadable. A removed
+WKT remains in `relations.json`: the WKT column shows
+`NAME (unavailable)` and the warning names the recorded path.
+An enclosing checkout inferred for display does not cause a
+warning or move the child out of its saved subdirectory.
+
+The wrapper passes an argv list directly to `codex resume ID`,
 `opencode --session ID`, or `claude --resume ID`; it does not
 interpret the dialog name as a shell command.
-
-When a recorded WKT is removed or unregistered, its relation remains
-in `relations.json`. The WKT column shows `NAME (unavailable)`.
-`ai.resume` warns with the full recorded path and continues in the
-saved cwd. Unreadable WKT metadata warns and uses that directory.
-A missing launch directory still requires `--cwd`; stale indexing
-alone does not block resume. Overrides change the launch, not the
-saved relation.
 
 ### Construct a resume command from Python
 
@@ -485,7 +495,7 @@ launch: ResumeTarget = resume_target(
     name='opaque-id',
     harness='codex',
     all_repos=True,
-    cwd='/repos/demo',
+    cwd='/repos/demo/wkts/feature',
 )
 pprint(launch, sort_dicts=False)
 ```
@@ -497,7 +507,7 @@ Illustrative output, with an existing explicit launch directory:
     'name': 'Original saved title',
     'id': 'opaque-id',
     'harness': 'codex',
-    'cwd': '/repos/demo',
+    'cwd': '/repos/demo/wkts/feature',
     'saved_cwd': '/repos/demo',
     'argv': ['codex', 'resume', 'opaque-id'],
 }
@@ -506,13 +516,14 @@ Illustrative output, with an existing explicit launch directory:
 - `saved_cwd`: directory stored by the harness for this dialog.
 - `cwd`: resolved launch directory.
 - `argv`: argument list to execute directly, not shell source text.
-- `warnings`: optional diagnostic strings when WKT lookup falls back.
+- `warnings`: optional diagnostics about recorded WKTs and lookup
+  failures. An explicit `cwd` bypasses WKT lookup.
 
-Directory precedence is explicit `cwd`, one verified existing WKT,
-then saved cwd. Calling applications that require a particular repo
-must validate and pass an explicit directory; interactive fallback
-is not permission to launch work elsewhere. `environ` selects the
-same harness stores as the discovery APIs.
+`resume_target()` resolves the saved directory unless you pass
+`cwd`. Calling applications that require a particular repo must
+validate and pass an explicit directory; a matching dialog does not
+authorize work elsewhere. `environ` selects the same harness stores
+as the discovery APIs.
 
 ## Harness notes
 
@@ -690,9 +701,9 @@ and `Resume (POSIX sh):` commands because their quoting differs.
 These commands pin the harness and dialog ID, and use `-a` to find
 dialogs whose saved cwd is inside a WKT rather than the repository
 root. Resuming lets you ask the dialog which WKTs it used before
-choosing a relation; it does not save that relation. `ai.resume`
-launches from an already recorded WKT, or from the harness's saved
-cwd if no relation exists.
+choosing a relation; it does not save that relation. The command
+uses the harness's saved cwd, not a recorded or proposed WKT.
+Append `--cwd PATH` to launch in a directory you choose.
 
 The command then prints the preview path, its SHA-256 checksum, and
 an `Apply (xonsh/POSIX sh):` command. Paths containing an apostrophe
