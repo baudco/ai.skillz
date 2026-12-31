@@ -22,6 +22,7 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 import pytest
@@ -1349,11 +1350,196 @@ class DialogIndexTests(unittest.TestCase):
         self.assertNotIn('Apply (', text)
         self.assertNotIn('STATUS', text)
 
+    def test_preview_omits_unusable_resume_ids(self) -> None:
+        '''
+        Keep WKT evidence visible without offering a broken command.
+
+        - An ID of `--help` made argparse exit successfully before
+          `resume_target()` could reject it. Control characters
+          could also escape the printed command's line or style.
+
+        - Preview each ID with an ordinary title. Require an escaped
+          identity, the proposed WKT and an explanation in place of
+          any `ai.resume` command, with no raw terminal controls.
+
+        '''
+        did: str
+        for did in ('--help', 'line\nbreak', 'color\x1b[31m'):
+            with self.subTest(did=did):
+                self.dialogs.clear()
+                self.add(harness='claude', did=did, cwd=self.first)
+                output: StringIO = StringIO()
+                with redirect_stdout(output):
+                    main(argv=[
+                        'index', str(self.repo), '--no-logs',
+                    ])
+
+                text: str = output.getvalue()
+                label: str = json.dumps(
+                    'claude:' + did + ' Fixture dialog',
+                )
+                self.assertIn(label, text)
+                self.assertIn(json.dumps(str(self.first)), text)
+                self.assertNotIn('ai.resume ', text)
+                self.assertIn('Resume unavailable:', text)
+                self.assertIn('dialog ID', text)
+                self.assertNotIn('\x1b', text)
+
+    def test_preview_command_resumes_id_not_option_name(
+        self,
+    ) -> None:
+        '''
+        A saved title must not become an option in a resume command.
+
+        - Preview used the title as a positional argument. `--help`
+          then exited before parsing the harness and ID filters.
+
+        - Pass the printed command back to the CLI with `--dry-run`.
+          An unrelated dialog named after the ID must not win, even
+          if the intended dialog has since disappeared.
+
+        '''
+        from aiskillz.cli import resume_main
+
+        self.add(harness='claude', did='chosen', cwd=self.first)
+        self.dialogs[0]['name'] = '--help'
+        output: StringIO = StringIO()
+        with redirect_stdout(output):
+            main(argv=['index', str(self.repo), '--no-logs'])
+
+        line: str
+        command: str = next(
+            line for line in output.getvalue().splitlines()
+            if line.startswith('Resume (xonsh/POSIX sh): ')
+        )
+        argv: list[str] = shlex.split(command.split(': ', 1)[1])
+        self.assertEqual(argv[0], 'ai.resume')
+        self.assertNotIn('--help', argv)
+        self.add(harness='claude', did='unrelated', cwd=self.repo)
+        self.dialogs[1]['name'] = 'chosen'
+        args: list[str] = [*argv[1:], '--dry-run']
+        output = StringIO()
+        listing: Mock
+        with (
+            patch(
+                'aiskillz.cli.dialogs.list_dialogs',
+                return_value=self.dialogs,
+            ) as listing,
+            redirect_stdout(output),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(resume_main(argv=args), 0)
+            result: dict = json.loads(output.getvalue())
+            self.assertEqual(result['id'], 'chosen')
+            self.assertEqual(
+                listing.call_args.kwargs['harness'], 'claude',
+            )
+            self.assertIsNone(listing.call_args.kwargs['path'])
+            self.dialogs.pop(0)
+            failure: ExceptionInfo[SystemExit]
+            with pytest.raises(SystemExit) as failure:
+                resume_main(argv=args)
+
+            self.assertEqual(failure.value.code, 1)
+
+    def test_preview_preserves_literal_ids_in_xonsh(self) -> None:
+        '''
+        A copied resume command must preserve both ID arguments.
+
+        - Xonsh can decode backslashes and expand environment or
+          home references inside POSIX single quotes. If both the
+          selector and `--id` change, they agree on the wrong ID.
+
+        - Preview each literal ID, then add a second dialog whose
+          ID is the expansion. A capture alias in a fresh Xonsh
+          parses the printed command without launching a harness.
+
+        - Pass the captured arguments to `resume_main()` in dry-run
+          mode. Require the literal dialog and verify both shell
+          forms preserve the entire argument list.
+
+        '''
+        from aiskillz.cli import resume_main
+
+        home: Path = Path.home()
+        literal: str
+        expanded: str
+        for literal, expanded in (
+            (r'path\x41', 'pathA'),
+            ('$HOME', str(home)),
+            ('~/test', str(home / 'test')),
+        ):
+            with self.subTest(literal=literal):
+                self.dialogs.clear()
+                self.add(
+                    harness='claude', did=literal, cwd=self.first,
+                )
+                output: StringIO = StringIO()
+                with redirect_stdout(output):
+                    main(argv=[
+                        'index', str(self.repo), '--no-logs',
+                    ])
+
+                line: str
+                lines: list[str] = output.getvalue().splitlines()
+                command: str = next(
+                    line.split(': ', 1)[1] for line in lines
+                    if line.startswith('Resume (xonsh')
+                )
+                script: str = (
+                    'import json\n'
+                    'def capture(args):\n'
+                    '    print(json.dumps(args))\n'
+                    'aliases["ai.resume"] = capture\n' + command
+                )
+                result: subprocess.CompletedProcess[str] = (
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            '-m',
+                            'xonsh',
+                            '--no-rc',
+                            '-c',
+                            script,
+                        ],
+                        check=True, text=True, capture_output=True,
+                    )
+                )
+                args: list[str] = json.loads(result.stdout)
+                self.add(
+                    harness='claude', did=expanded, cwd=self.repo,
+                )
+                output = StringIO()
+                with (
+                    patch(
+                        'aiskillz.cli.dialogs.list_dialogs',
+                        return_value=self.dialogs,
+                    ),
+                    redirect_stdout(output),
+                ):
+                    resume_main(argv=[*args, '--dry-run'])
+
+                target: dict = json.loads(output.getvalue())
+                self.assertEqual(target['id'], literal)
+                self.assertEqual(args, [
+                    literal, '-a', '-b', 'claude', '--id', literal,
+                ])
+                posix: str = next(
+                    line.split(': ', 1)[1] for line in lines
+                    if line.startswith('Resume (POSIX sh):')
+                )
+                self.assertEqual(shlex.split(posix), [
+                    'ai.resume', *args,
+                ])
+
     def test_preview_separates_matches_and_dims_labels(self) -> None:
         '''
         Keep each dialog's WKT choices readable in terminal output.
 
-        - Plain output retains copyable labels and commands.
+        - Plain output retains copyable labels and commands. An
+          apostrophe in an ID requires separate Xonsh and POSIX
+          commands even though both use the same literal ID.
+
         - Only TTY output colors labels, dialog identities and WKT
           paths.
 
@@ -1385,7 +1571,7 @@ class DialogIndexTests(unittest.TestCase):
             {
                 'status': 'ambiguous',
                 'harness': 'opencode',
-                'id': 'two',
+                'id': "two's",
                 'name': "second's work",
                 'candidates': [{
                     'worktree': str(self.first),
@@ -1434,15 +1620,15 @@ class DialogIndexTests(unittest.TestCase):
         text: str = plain.getvalue()
         self.assertIn(
             'Resume (xonsh/POSIX sh): '
-            'ai.resume first -a -b codex --id one\n'
+            'ai.resume one -a -b codex --id one\n'
             f'  "{self.first}" [saved-cwd]\n'
             f'\nAMBIGUOUS',
             text,
         )
         self.assertIn(
             'Resume (xonsh): '
-            '''ai.resume @("second's work") '''
-            "-a -b opencode --id @('two')\n"
+            '''ai.resume @("two's") '''
+            '''-a -b opencode --id @("two's")\n'''
             'Resume (POSIX sh): ',
             text,
         )
@@ -1454,12 +1640,12 @@ class DialogIndexTests(unittest.TestCase):
         )
         self.assertEqual(shlex.split(posix), [
             'ai.resume',
-            "second's work",
+            "two's",
             '-a',
             '-b',
             'opencode',
             '--id',
-            'two',
+            "two's",
         ])
         self.assertIn(
             f'Resume (POSIX sh): {posix}\n'

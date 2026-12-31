@@ -41,6 +41,7 @@ from . import dialogs
 from ._resume import (
     ResumeTarget,
     resume_target,
+    valid_resume_id,
 )
 from ._display import (
     display_name,
@@ -102,14 +103,23 @@ def _shell_commands(
     Render Resume/Apply actions for the user's shell.
 
     - `index_main()` supplies argv and an explicit Xonsh expression.
-    - Use one shared command when shlex.join() parses in both shells.
-    - For apostrophes, return separate Xonsh/POSIX forms: POSIX quote
-      concatenation is not equivalent to Xonsh's parser syntax.
+
+    - Share one command when `shlex.join()` works in both shells.
+
+    - Use the explicit Xonsh form for apostrophes, backslashes,
+      dollar signs and tildes. POSIX quote concatenation differs
+      from Xonsh syntax, and Xonsh can decode escapes or expand
+      variables and home paths even inside single quotes.
 
     '''
     posix_command: str = shlex.join(argv)
     arg: str
-    if any("'" in arg for arg in argv):
+    char: str
+    if any(
+        char in arg
+        for arg in argv
+        for char in "'\\$~"
+    ):
         return [
             (
                 f'{action} (xonsh):',
@@ -120,6 +130,7 @@ def _shell_commands(
                 posix_command,
             ),
         ]
+
     return [(
         f'{action} (xonsh/POSIX sh):',
         posix_command,
@@ -586,22 +597,30 @@ def index_main(argv: list[str]) -> int:
     Preview, apply or explicitly record dialog/WKT metadata.
 
     Preview (default):
-    - Call preview_wkt_relations(), save its proposal JSON and
+    - Call `preview_wkt_relations()`, save its proposal JSON and
       display WKT matches, exact-ID resume commands, counts and
-      warnings.
-    - Show an apply command only when entries exist. --json exposes
+      warnings. Use titles for display only, never as arguments.
+
+    - For IDs rejected by `valid_resume_id()`, retain the escaped
+      label and WKT evidence but explain why resume is unavailable.
+
+    - Show an apply command only when entries exist. `--json` exposes
       the full proposal, saved path and digest instead of terminal
       text.
+
     - Render one shared Xonsh/POSIX command when quoting permits it;
       hide the repetitive legacy-owner marker only in terminal rows.
 
     Writes (explicit):
-    - --apply requires a digest; --choose resolves ambiguous
-      proposals.
-    - --record resolves an exact ID or unique name within one
+    - `--apply` requires a digest. `--choose` resolves ambiguous
+      proposals with absolute worktree paths.
+
+    - `--record` resolves an exact ID or unique name within one
       harness, across directories and including archived/other source
       records.
+
     - Reject invalid mode combinations before calling the writer.
+
     - Print the changed-relation count; report failures with context
       and exit nonzero. These modes do not launch/resume a harness.
 
@@ -712,8 +731,9 @@ def index_main(argv: list[str]) -> int:
                 args.worktree
             ):
                 parser.error('Apply/record options need their mode')
+
             data: dict = dialogs.preview_wkt_relations(
-                args.repo, logs=not args.no_logs,
+                path=args.repo, logs=not args.no_logs,
             )
             path: Path
             digest: str
@@ -724,6 +744,7 @@ def index_main(argv: list[str]) -> int:
                     'sha256': digest,
                     'data': data,
                 }, indent=2))
+
             else:
                 color: bool = _terminal_color_enabled()
                 if data['entries']:
@@ -731,6 +752,7 @@ def index_main(argv: list[str]) -> int:
                         'STATUS     HARNESS:DIALOG ID / NAME',
                         color,
                     ))
+
                 else:
                     print('No new WKT relations to apply.')
 
@@ -749,22 +771,33 @@ def index_main(argv: list[str]) -> int:
                         _grey_label(status_label, color),
                         _highlight(label, _ANSI_CYAN, color),
                     )
-                    if entry['name'] != '(metadata)':
-                        name: str = entry['name']
+                    if not valid_resume_id(dialog_id=did):
+                        print(
+                            'Resume unavailable: dialog ID must be '
+                            'printable and cannot start with "-".'
+                        )
+
+                    elif entry['name'] != '(metadata)':
+                        # A title can be an option like --help. Use
+                        # the ID twice: --id also rules out a name
+                        # match if that ID disappears after preview.
                         resume_commands: list[tuple[str, str]] = (
                             _shell_commands(
-                                'Resume',
-                                [
+                                action='Resume',
+                                argv=[
                                     'ai.resume',
-                                    name,
+                                    did,
                                     '-a',
                                     '-b',
                                     harness,
                                     '--id',
                                     did,
                                 ],
-                                f'ai.resume @({name!r}) '
-                                f'-a -b {harness} --id @({did!r})',
+                                xonsh_command=(
+                                    f'ai.resume @({did!r}) '
+                                    f'-a -b {harness} --id '
+                                    f'@({did!r})'
+                                ),
                             )
                         )
                         resume_label: str
@@ -794,8 +827,11 @@ def index_main(argv: list[str]) -> int:
                         detail: str = ''
                         if evidence:
                             detail = f' [{evidence}]'
+
                         colored_target: str = _highlight(
-                            target, _ANSI_BLUE, color,
+                            value=target,
+                            code=_ANSI_BLUE,
+                            color=color,
                         )
                         print('  ' + colored_target + detail)
 
@@ -815,6 +851,7 @@ def index_main(argv: list[str]) -> int:
                         _grey_label('Warning:', color),
                         json.dumps(warning),
                     )
+
                 print(
                     _grey_label('Preview:', color),
                     json.dumps(str(path)),
@@ -859,6 +896,7 @@ def index_main(argv: list[str]) -> int:
         sqlite3.Error,
     ) as error:
         parser.exit(1, 'ai.dlogs index: ' + str(error) + '\n')
+
     return 0
 
 

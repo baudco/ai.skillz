@@ -92,10 +92,31 @@ def codex_supports_no_daemon() -> bool:
 
     return (
         result.returncode == 0
-        and re.search(
-            r'(?m)^\s*--no-daemon(?:\s|$)',
-            result.stdout + '\n' + result.stderr,
+        and
+        re.search(
+            pattern=r'(?m)^\s*--no-daemon(?:\s|$)',
+            string=result.stdout + '\n' + result.stderr,
         ) is not None
+    )
+
+
+def valid_resume_id(dialog_id: object) -> bool:
+    '''
+    Check whether a saved ID can be passed to a harness CLI.
+
+    `index_main()` must check before printing a command: an ID such
+    as `--help` reaches argparse before `resume_target()` can reject
+    it. Neither caller should emit control characters as arguments.
+
+    '''
+    return (
+        isinstance(dialog_id, str)
+        and
+        bool(dialog_id)
+        and
+        not dialog_id.startswith('-')
+        and
+        dialog_id.isprintable()
     )
 
 
@@ -214,16 +235,7 @@ def resume_target(
     did: str = selected['id']
     provider: str = selected['harness']
     dialog_name: str = selected['name']
-    char: str
-    if (
-        not isinstance(did, str)
-        or
-        not did
-        or
-        did.startswith('-')
-        or
-        any(not char.isprintable() for char in did)
-    ):
+    if not valid_resume_id(dialog_id=did):
         raise ValueError(
             f'Dialog ID is invalid for a harness CLI: {did!r}; '
             f'harness={provider!r}, name={dialog_name!r}'

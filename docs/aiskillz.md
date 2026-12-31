@@ -683,7 +683,7 @@ For example, one printed pair might be:
 ```text
 STATUS     HARNESS:DIALOG ID / NAME
 READY      "opencode:ses_example implement_feature"
-Resume (xonsh/POSIX sh): ai.resume implement_feature -a -b opencode --id ses_example
+Resume (xonsh/POSIX sh): ai.resume ses_example -a -b opencode --id ses_example
   "/repos/demo/wkts/feature" [saved-cwd]
 ```
 
@@ -698,20 +698,28 @@ and WKT paths in blue when color is enabled. It omits the repeated
 the preview JSON retains that evidence. Other evidence labels remain
 visible next to their paths.
 
-Each named dialog gets a `Resume (xonsh/POSIX sh):` command above
-its WKT paths when one spelling works in both shells. A name or ID
-containing an apostrophe instead gets separate `Resume (xonsh):`
-and `Resume (POSIX sh):` commands because their quoting differs.
-These commands pin the harness and dialog ID, and use `-a` to find
-dialogs whose saved cwd is inside a WKT rather than the repository
-root. Resuming lets you ask the dialog which WKTs it used before
-choosing a relation; it does not save that relation. The command
+The preview offers a resume command only for named dialogs with an
+eligible ID. If the ID starts with a hyphen or contains nonprintable
+characters, the preview shows `Resume unavailable` instead and keeps
+the escaped dialog identity and WKT evidence visible. For eligible
+IDs, `Resume (xonsh/POSIX sh):` appears above the WKT paths when one
+command works in both shells. Apostrophes, backslashes, dollar signs
+and tildes need separate `Resume (xonsh):`
+and `Resume (POSIX sh):` commands. Copy the one for your shell so
+the ID stays literal. The title is never an argument: it could be an
+option such as `--help`. The ID appears twice so `--id` prevents a
+fallback to a different dialog named after a missing ID. `-b` pins
+the harness; `-a` finds dialogs whose saved cwd is inside a WKT
+rather than the repository root.
+
+Resuming lets you ask the dialog which WKTs it used before choosing
+a relation; it does not save that relation. The printed command
 uses the harness's saved cwd, not a recorded or proposed WKT.
 Append `--cwd PATH` to launch in a directory you choose.
 
 The command then prints the preview path, its SHA-256 checksum, and
-an `Apply (xonsh/POSIX sh):` command. Paths containing an apostrophe
-get separate shell-specific commands. Run the one for your shell
+an `Apply (xonsh/POSIX sh):` command. Paths with the same special
+characters get separate commands too. Run the one for your shell
 only after reviewing the pairs. The preview command creates the
 preview file; the apply command saves the selected relations in
 `relations.json`, which `ai.dlogs` and `list_wkt_relations()` read.
