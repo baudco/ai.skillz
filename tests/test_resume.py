@@ -14,7 +14,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from aiskillz import _resume
+from aiskillz import (
+    ResumeTarget,
+    _resume,
+)
 from aiskillz.cli import resume_main
 
 
@@ -59,6 +62,7 @@ def test_resume_name_routes_to_harness(
 
     - Feed one dialog from a temporary directory and select it by
       either name or ID.
+
     - Assert each CLI receives its ID and that both selectors
       preserve cwd filtering and all-repo opt-in.
 
@@ -75,15 +79,15 @@ def test_resume_name_routes_to_harness(
     monkeypatch.setattr(
         _resume, 'codex_supports_no_daemon', probe,
     )
-    target: dict = _resume.resume_target(
-        selector, repo=str(tmp_path),
+    target: ResumeTarget = _resume.resume_target(
+        name=selector, repo=str(tmp_path),
     )
     assert target['argv'] == argv
     assert target['cwd'] == str(tmp_path)
     assert listing.call_args.kwargs['path'] == str(tmp_path)
-    _resume.resume_target(selector)
+    _resume.resume_target(name=selector)
     assert listing.call_args.kwargs['path'] == '.'
-    _resume.resume_target(selector, all_repos=True)
+    _resume.resume_target(name=selector, all_repos=True)
     assert listing.call_args.kwargs['path'] is None
     probe.assert_not_called()
 
@@ -291,10 +295,12 @@ def test_public_resolution_never_probes_a_harness(
     '''
     Workspace previews must not spawn a harness capability probe.
 
-    - The old resolver executed codex resume --help as part of argv
-      construction.
-    - Resolve an exact ID with explicit task cwd while subprocess.run
-      raises on any invocation.
+    - The old resolver executed `codex resume --help` as part of
+      argv construction.
+
+    - Resolve an exact ID with the task's explicit cwd while
+      `subprocess.run` raises on any invocation.
+
     - Assert the saved cwd remains distinct and capabilities affect
       argv only when supplied explicitly by the caller.
 
@@ -312,8 +318,8 @@ def test_public_resolution_never_probes_a_harness(
     )
     process: Mock = Mock(side_effect=AssertionError('spawned'))
     monkeypatch.setattr(_resume.subprocess, 'run', process)
-    target: dict = resume_target(
-        'dialog-id', harness='codex', cwd=str(tmp_path),
+    target: ResumeTarget = resume_target(
+        name='dialog-id', harness='codex', cwd=str(tmp_path),
     )
     assert target['cwd'] == str(tmp_path)
     assert target['saved_cwd'] == str(tmp_path / 'old-directory')
@@ -323,12 +329,11 @@ def test_public_resolution_never_probes_a_harness(
         'dialog-id',
     ]
     target = resume_target(
-        'dialog-id', harness='codex', cwd=str(tmp_path),
+        name='dialog-id', harness='codex', cwd=str(tmp_path),
         codex_no_daemon=True,
     )
     assert '--no-daemon' in target['argv']
     process.assert_not_called()
-
 
 
 def test_duplicate_name_requires_explicit_selection(
@@ -363,8 +368,8 @@ def test_duplicate_name_requires_explicit_selection(
     )
     with pytest.raises(ValueError, match='ambiguous'):
         _resume.resume_target('Shared')
-    target: dict = _resume.resume_target(
-        'Shared', dialog_id='two',
+    target: ResumeTarget = _resume.resume_target(
+        name='Shared', dialog_id='two',
     )
     assert target['argv'] == [
         'opencode',
@@ -441,7 +446,7 @@ def test_recorded_wkt_or_explicit_cwd_controls_launch(
         str(wkt),
         str(other),
     }
-    target: dict = _resume.resume_target('Feature')
+    target: ResumeTarget = _resume.resume_target(name='Feature')
     assert target['cwd'] == str(tmp_path)
     assert 'Several WKTs' in target['warnings'][0]
     assert _resume.resume_target(
@@ -503,8 +508,8 @@ def test_wkt_metadata_failure_cannot_block_resume(
     )
     assert str(failure) in capsys.readouterr().err
     lookup.reset_mock()
-    target: dict = _resume.resume_target(
-        'Feature', cwd=str(tmp_path),
+    target: ResumeTarget = _resume.resume_target(
+        name='Feature', cwd=str(tmp_path),
     )
     assert 'warnings' not in target
     lookup.assert_not_called()
@@ -540,7 +545,7 @@ def test_missing_recorded_directory_uses_saved_cwd(
         _resume.WktLookup, 'roots',
         Mock(return_value={str(missing)}),
     )
-    target: dict = _resume.resume_target('Feature')
+    target: ResumeTarget = _resume.resume_target(name='Feature')
     assert target['cwd'] == str(tmp_path)
     assert str(missing) in target['warnings'][0]
     row['cwd'] = str(missing)
@@ -557,13 +562,17 @@ def test_dry_run_previews_without_starting_process(
     A name lookup can be reviewed before launching a harness.
 
     - Supply a fixed target and run the CLI in dry-run mode.
+
     - The printed JSON must contain its cwd and argv, while no child
       process is created.
 
     '''
-    target: dict = {
-        'name': 'Feature', 'id': 'id',
-        'harness': 'codex', 'cwd': str(tmp_path),
+    target: ResumeTarget = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'codex',
+        'cwd': str(tmp_path),
+        'saved_cwd': str(tmp_path),
         'argv': [
             'codex',
             'resume',
@@ -599,13 +608,17 @@ def test_resume_launches_exact_argv_and_cwd(
     A named dialog must spawn only its selected harness process.
 
     - Mock the executable lookup and child runner.
+
     - The CLI passes a list of arguments without shell interpolation
       and returns the harness exit status to the caller.
 
     '''
-    target: dict = {
-        'name': 'Feature', 'id': 'id',
-        'harness': 'claude', 'cwd': str(tmp_path),
+    target: ResumeTarget = {
+        'name': 'Feature',
+        'id': 'id',
+        'harness': 'claude',
+        'cwd': str(tmp_path),
+        'saved_cwd': str(tmp_path),
         'argv': [
             'claude',
             '--resume',

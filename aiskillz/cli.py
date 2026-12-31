@@ -38,7 +38,10 @@ if __package__ in (
     __package__ = 'aiskillz'
 
 from . import dialogs
-from ._resume import resume_target
+from ._resume import (
+    ResumeTarget,
+    resume_target,
+)
 from ._display import (
     DIALOG_NAME_WIDTH,
     DIALOG_NAME_ELLIPSIS,
@@ -530,8 +533,8 @@ def resume_main(argv: list[str]|None = None) -> int:
     parser.add_argument('--dry-run', action='store_true')
     args: argparse.Namespace = parser.parse_args(argv)
     try:
-        target: dict = resume_target(
-            args.name,
+        target: ResumeTarget = resume_target(
+            name=args.name,
             repo=args.repo,
             harness=args.harness,
             all_repos=args.all_repos,
@@ -541,15 +544,18 @@ def resume_main(argv: list[str]|None = None) -> int:
         warning: str
         for warning in target.get('warnings', []):
             print('ai.resume: Warning: ' + warning, file=sys.stderr)
+
         if args.dry_run:
             print(json.dumps(target, indent=2))
             return 0
+
         command: list[str] = target['argv']
         if shutil.which(command[0]) is None:
             raise ValueError(
                 'Harness command is unavailable: ' + command[0]
             )
-        result: subprocess.CompletedProcess = subprocess.run(
+
+        result: subprocess.CompletedProcess[bytes] = subprocess.run(
             command,
             cwd=target['cwd'],
             check=False,

@@ -476,10 +476,13 @@ the intended directory and manage process lifecycle.
 ```python
 from pprint import pprint
 
-from aiskillz import resume_target
+from aiskillz import (
+    ResumeTarget,
+    resume_target,
+)
 
-launch: dict = resume_target(
-    'opaque-id',
+launch: ResumeTarget = resume_target(
+    name='opaque-id',
     harness='codex',
     all_repos=True,
     cwd='/repos/demo',
@@ -871,10 +874,10 @@ adding caching. If needed, use file metadata to invalidate caches and
 retain a complete uncached path. Extend fixtures for storage versions,
 platform-specific roots, stale indexes, and source kinds as encountered.
 
-Before publishing, decide the package's release/version policy and
-supported Python/Xonsh versions, check distribution contents, and add
-package-specific CI. No publication, SDK dependency, or harness-launch
-interface is part of this preliminary implementation.
+Package CI covers the supported Python versions and Xonsh loading.
+Before publishing, decide the release/version policy, qualify Xonsh
+versions and check distribution contents. `ai.resume` launches an
+existing harness CLI; native SDK control remains follow-up work.
 
 ## Coordination with ai.reply
 

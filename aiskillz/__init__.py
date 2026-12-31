@@ -22,6 +22,7 @@ from .dialogs import (
     apply_wkt_preview as apply_wkt_preview,
 )
 from ._resume import (
+    ResumeTarget as ResumeTarget,
     resume_target as resume_target,
     codex_supports_no_daemon as codex_supports_no_daemon,
 )

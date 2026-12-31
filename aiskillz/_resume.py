@@ -20,6 +20,10 @@ from pathlib import Path
 from collections.abc import Mapping
 import re
 import subprocess
+from typing import (
+    NotRequired,
+    TypedDict,
+)
 
 from . import dialogs
 from ._display import (
@@ -30,9 +34,33 @@ from .wkt import WktLookup
 
 
 # Help is a local capability probe, not a model turn. Bound a stuck
-# CLI so interactive resume can fall back to its ordinary command
-# promptly.
+# CLI so an explicit library probe can return promptly without
+# requiring the caller to wait for an unresponsive installation.
 _CODEX_HELP_TIMEOUT_SECONDS: int = 5
+
+
+class ResumeTarget(TypedDict):
+    '''
+    Describe a resolved launch without starting a harness.
+
+    - `resume_target()` returns the exact saved name and identity
+      (`harness`, `id`), not a shortened table label.
+
+    - `argv` holds literal process arguments. `cwd` is the absolute
+      launch directory; `saved_cwd` preserves the harness value.
+
+    - Optional `warnings` explain WKT fallback. The caller retains
+      launch authority even when the directory is usable.
+
+    '''
+
+    name: str
+    id: str
+    harness: str
+    cwd: str
+    saved_cwd: str
+    argv: list[str]
+    warnings: NotRequired[list[str]]
 
 
 def codex_supports_no_daemon() -> bool:
@@ -83,7 +111,7 @@ def resume_target(
     *,
     codex_no_daemon: bool = False,
     environ: Mapping[str, str]|None = None,
-) -> dict:
+) -> ResumeTarget:
     '''
     Return one dialog's harness argv and launch directory.
 
@@ -109,6 +137,7 @@ def resume_target(
     Process boundary:
     - Return argv, saved cwd, launch cwd and optional warning
       strings.
+
     - Never probe or launch a harness. `codex_no_daemon` is a
       capability observation supplied by the caller; `environ`
       selects metadata directories just as it does for
@@ -123,6 +152,7 @@ def resume_target(
         raise ValueError(
             f'NAME_OR_ID must be a nonempty string; got {name!r}'
         )
+
     scope: str|None = repo
     if all_repos:
         scope = None
@@ -312,8 +342,9 @@ def resume_target(
             f'harness={provider!r}\n'
             f'Use --cwd to choose an existing directory.'
         )
-    target: dict = {
-        'name': selected['name'],
+
+    target: ResumeTarget = {
+        'name': dialog_name,
         'id': did,
         'harness': provider,
         'cwd': str(directory),
