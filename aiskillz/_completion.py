@@ -66,7 +66,7 @@ if __package__ in (
         sys.modules[__package__] = source_package
 
 from . import dialogs
-from .cli import _display_text
+from ._display import display_text
 
 
 # Xonsh returns (candidates, replacement-prefix length). Its legacy
@@ -346,11 +346,11 @@ def complete_resume(
         result.append(RichCompletion(
             value,
             # Replace the typed opening quote too, but not unrelated
-            # arguments. We supply the closing quote ourselves; an
-            # extra Xonsh quote would alter the resulting argument.
+            # arguments. Reuse a closing quote after the cursor or
+            # supply our own. An extra quote changes the argument.
             prefix_len=len(command.raw_prefix),
-            display=_display_text(name),
-            description=_display_text('; '.join(details)),
+            display=display_text(value=name),
+            description=display_text(value='; '.join(details)),
             append_closing_quote=False,
         ))
 

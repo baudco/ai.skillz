@@ -463,15 +463,18 @@ class DlogsTests(unittest.TestCase):
                     '-b',
                     'cx',
                 ]), 0)
-        self.assertEqual(listing.call_args.args[1], 'cx')
+        self.assertEqual(listing.call_args.kwargs['harness'], 'cx')
 
-    def test_terminal_color_stays_on_table_header(self) -> None:
+    def test_terminal_color_marks_keys_and_header(self) -> None:
         '''
-        Context lines precede the terminal table header.
+        Dim the table header and context keys, not their values.
 
-        - Simulate a TTY with one filtered dialog.
-        - The context must remain plain text and the grey escape must
-          wrap the actual column header, not the first context line.
+        - Simulate a TTY with one filtered dialog so the uniform
+          cwd and harness move above the actual column header.
+
+        - Check the reset after each key and the grey escape before
+          `NAME`. Coloring only the first context line would miss
+          the remaining keys and the header.
 
         '''
         class Terminal(io.StringIO):

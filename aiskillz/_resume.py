@@ -27,10 +27,7 @@ from typing import (
 )
 
 from . import dialogs
-from ._display import (
-    DIALOG_NAME_WIDTH,
-    DIALOG_NAME_ELLIPSIS,
-)
+from ._display import display_name
 from .wkt import WktLookup
 
 
@@ -117,10 +114,11 @@ def resume_target(
     Return one dialog's harness argv and launch directory.
 
     Selection:
-    - Match an exact ID first, then an exact saved name.
     - Search saved cwd in `repo`; `all_repos=True` widens that scope.
-    - Also accept a unique name shortened by ai.dlogs's display
-      limit.
+
+    - Match an exact ID first. Otherwise match exact saved names and
+      normalized, possibly shortened `ai.dlogs` NAME cells together.
+
     - Never break ties by recency. `harness` and `dialog_id` narrow
       ambiguous names or cross-harness IDs.
 
@@ -171,25 +169,15 @@ def resume_target(
         if record['id'] == name
     ]
     if not matches:
+        # A literal name can also be another row's displayed label.
+        # Count both instead of guessing which one was copied.
         matches = [
             record for record in records
-            if record['name'] == name
-        ]
-
-    if (
-        not matches
-        and
-        len(name) == DIALOG_NAME_WIDTH
-        and
-        name.endswith(DIALOG_NAME_ELLIPSIS)
-    ):
-        # Listing truncates presentation, not identity. Accept a
-        # pasted table value only if the retained prefix resolves
-        # uniquely.
-        prefix: str = name[:-len(DIALOG_NAME_ELLIPSIS)]
-        matches = [
-            record for record in records
-            if record['name'].startswith(prefix)
+            if (
+                record['name'] == name
+                or
+                display_name(name=record['name']) == name
+            )
         ]
 
     if dialog_id is not None:
@@ -206,13 +194,16 @@ def resume_target(
         )
 
     if len(matches) > 1:
-        row: dict
         options: list[str] = []
+        row: dict
         for row in matches:
             backend: str = row['harness']
             matched_id: str = row['id']
             saved_cwd: str = row['cwd']
-            options.append(f'{backend}:{matched_id} @ {saved_cwd}')
+            options.append(
+                f'{backend}:{matched_id!r} @ {saved_cwd!r}',
+            )
+
         choices: str = ', '.join(options)
         raise ValueError(
             f'Dialog selector {name!r} is ambiguous; '

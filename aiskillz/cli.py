@@ -43,8 +43,8 @@ from ._resume import (
     resume_target,
 )
 from ._display import (
-    DIALOG_NAME_WIDTH,
-    DIALOG_NAME_ELLIPSIS,
+    display_name,
+    display_text,
 )
 from .wkt import WktLookup
 from .wkt._relations import canonical_harness
@@ -57,26 +57,6 @@ _ANSI_CYAN: int = 36
 _INDEX_STATUS_WIDTH: int = 10
 
 
-def _display_text(value: object) -> str:
-    '''
-    Normalize one terminal cell without altering stored metadata.
-
-    - `format_dialog_table()` uses this for rows and context fields.
-    - Replace terminal controls with spaces and collapse whitespace.
-    - Python/JSON callers keep the original values.
-
-    '''
-    printable: list[str] = []
-    char: str
-    for char in str(value):
-        if char.isprintable():
-            printable.append(char)
-        else:
-            printable.append(' ')
-
-    return ' '.join(''.join(printable).split())
-
-
 def _terminal_color_enabled() -> bool:
     '''
     Use color only for an interactive terminal that permits it.
@@ -84,8 +64,10 @@ def _terminal_color_enabled() -> bool:
     '''
     return (
         sys.stdout.isatty()
-        and not os.environ.get('NO_COLOR')
-        and os.environ.get('TERM') != 'dumb'
+        and
+        not os.environ.get('NO_COLOR')
+        and
+        os.environ.get('TERM') != 'dumb'
     )
 
 
@@ -154,24 +136,29 @@ def format_dialog_table(
     Render dialog metadata and WKT labels for terminal users.
 
     Inputs:
-    - `main()` supplies newest-first list_dialogs() results; preserve
+    - `main()` supplies newest-first `list_dialogs()` results. Keep
       that order and leave all input records unchanged.
-    - One WktLookup instance resolves recorded WKTs across the rows,
-      including a dialog saved in main cwd but using a linked WKT.
+
+    - One `WktLookup` resolves recorded WKTs across the rows. When
+      no record exists, show a linked checkout containing saved cwd.
 
     Presentation:
     - Show the sort rule above the table. Move uniform CWD/HARNESS
       values above the headers instead of repeating a whole column.
+
     - `show_cwd=False` hides CWD everywhere; IDs/timestamps are
       opt-in.
+
     - Format valid timestamps as UTC minutes; leave bad/missing ones
       blank.
-    - Shorten names using DIALOG_NAME_WIDTH, abbreviate home paths
-      and neutralize terminal controls. Keep unavailable relation
-      labels.
-    - Return plain text; `main()` colors eligible terminal headers.
-      JSON/Python metadata retains exact values and has no WKT
-      labels.
+
+    - Use `display_name()` for the same NAME labels as resume.
+      Abbreviate home paths and neutralize terminal controls. Keep
+      unavailable relation labels.
+
+    - Return plain text; `main()` colors eligible terminal headers
+      and context keys. JSON/Python metadata retains exact values
+      and has no WKT labels.
 
     '''
     displays: list[dict[str, str]] = []
@@ -182,26 +169,26 @@ def format_dialog_table(
     for session in sessions:
         display: dict = dict(session)
         cwd: str = str(display.get('cwd', ''))
-        roots: set[str] = worktrees.roots(
-            cwd, display.get('harness', ''), display.get('id', ''),
-        )
+        harness: str = display.get('harness', '')
+        dialog_id: str = display.get('id', '')
+        roots: set[str] = worktrees.roots(cwd, harness, dialog_id)
         display['wkt'] = ''
         if len(roots) > 1:
             display['wkt'] = '(multiple)'
+
         elif roots:
             display['wkt'] = Path(next(iter(roots))).name
 
-        if not roots:
+        else:
             recorded: set[str] = worktrees.recorded_roots(
-                cwd,
-                display.get('harness', ''),
-                display.get('id', ''),
+                cwd, harness, dialog_id,
             )
             root: str
             display['wkt'] = ', '.join(
                 Path(root).name + ' (unavailable)'
                 for root in sorted(recorded)
             )
+
         if show_timestamps:
             updated: object = display.get('updated_at')
             display['updated'] = ''
@@ -213,6 +200,7 @@ def format_dialog_table(
                     display['updated'] = datetime.fromtimestamp(
                         updated, timezone.utc,
                     ).strftime('%Y-%m-%d %H:%M')
+
                 except (
                     OverflowError,
                     OSError,
@@ -222,21 +210,18 @@ def format_dialog_table(
 
         if cwd == home:
             display['cwd'] = '~'
+
         elif cwd.startswith(home_prefix):
             display['cwd'] = '~' + os.sep + cwd[len(home_prefix):]
+
+        name: str = display.pop('name', '')
         key: str
         value: object
         values: dict[str, str] = {
-            key: _display_text(value)
+            key: display_text(value)
             for key, value in display.items()
         }
-        if len(values.get('name', '')) > DIALOG_NAME_WIDTH:
-            prefix_width: int = (
-                DIALOG_NAME_WIDTH - len(DIALOG_NAME_ELLIPSIS)
-            )
-            values['name'] = (
-                values['name'][:prefix_width] + DIALOG_NAME_ELLIPSIS
-            )
+        values['name'] = display_name(name)
         displays.append(values)
 
     context: list[str] = [
@@ -251,15 +236,19 @@ def format_dialog_table(
     }
     uniform_cwd: bool = (
         show_cwd
-        and len(cwd_values) == 1
-        and bool(next(iter(cwd_values)))
+        and
+        len(cwd_values) == 1
+        and
+        bool(next(iter(cwd_values)))
     )
     uniform_harness: bool = (
         len(harness_values) == 1
-        and bool(next(iter(harness_values)))
+        and
+        bool(next(iter(harness_values)))
     )
     if uniform_cwd:
         context.append('CWD=' + next(iter(cwd_values)))
+
     if uniform_harness:
         context.append('HARNESS=' + next(iter(harness_values)))
 
@@ -269,6 +258,7 @@ def format_dialog_table(
             'harness',
             'HARNESS',
         ))
+
     columns.extend([
         (
             'name',
@@ -279,16 +269,19 @@ def format_dialog_table(
             'WKT',
         ),
     ])
+
     if show_did:
         columns.append((
             'id',
             'DIALOG ID',
         ))
+
     if show_timestamps:
         columns.append((
             'updated',
             'UPDATED (UTC)',
         ))
+
     if (
         show_cwd
         and
@@ -298,6 +291,7 @@ def format_dialog_table(
             'cwd',
             'CWD',
         ))
+
     key: str
     keys: list[str] = [key for key, _ in columns]
     rows: list[list[str]] = [
@@ -306,6 +300,7 @@ def format_dialog_table(
     row: dict[str, str]
     for row in displays:
         rows.append([row.get(key, '') for key in keys])
+
     row: list[str]
     index: int
     widths: list[int] = [
@@ -327,6 +322,7 @@ def format_dialog_table(
             '\n'.join(context) + '\n'
             '\n' + table
         )
+
     return table
 
 
@@ -336,12 +332,18 @@ def main(argv: list[str]|None = None) -> int:
 
     - Installed commands, source aliases, python -m aiskillz and the
       Xontrib use this dispatcher.
-    - `index` delegates to index_main(); `resume` to resume_main().
-      Spell a directory literally named index as ./index.
-    - Normal listing applies filters through dialogs.list_dialogs(),
-      then prints either exact JSON or format_dialog_table() output.
-    - Color only eligible terminal headers/context labels.
+
+    - Route `index` to `index_main()` and `resume` to
+      `resume_main()`.
+      Spell a directory literally named index as `./index`.
+
+    - Filter through `dialogs.list_dialogs()`, then print exact JSON
+      or `format_dialog_table()` output.
+
+    - Color only eligible terminal headers and context labels.
+
     - `/open-wkt` may invoke the canonical source script without pip.
+
     - Return zero on success; argparse/store errors exit nonzero.
 
     '''
@@ -349,9 +351,11 @@ def main(argv: list[str]|None = None) -> int:
         argv = sys.argv[1:]
 
     if argv[:1] == ['index']:
-        return index_main(argv[1:])
+        return index_main(argv=argv[1:])
+
     if argv[:1] == ['resume']:
-        return resume_main(argv[1:])
+        return resume_main(argv=argv[1:])
+
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         prog='ai.dlogs',
         description='List local dialogs and their worktrees.',
@@ -404,8 +408,8 @@ def main(argv: list[str]|None = None) -> int:
 
     try:
         sessions: list[dict] = dialogs.list_dialogs(
-            repo,
-            harness,
+            path=repo,
+            harness=harness,
             all=args.all,
             all_sources=args.all_sources,
         )
@@ -413,6 +417,7 @@ def main(argv: list[str]|None = None) -> int:
         output: str
         if args.json:
             output = json.dumps(sessions, indent=2)
+
         else:
             output = format_dialog_table(
                 sessions,
@@ -427,7 +432,11 @@ def main(argv: list[str]|None = None) -> int:
     ) as error:
         parser.exit(1, f'ai.dlogs: {error}\n')
 
-    if not args.json and _terminal_color_enabled():
+    if (
+        not args.json
+        and
+        _terminal_color_enabled()
+    ):
         context: str
         context_separator: str
         table: str
@@ -442,6 +451,7 @@ def main(argv: list[str]|None = None) -> int:
         if not context_separator:
             table = context
             context = ''
+
         header: str
         separator: str
         body: str

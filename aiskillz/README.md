@@ -2,8 +2,8 @@
 
 The public package lists saved Codex, OpenCode, and Claude dialogs.
 `ai.dlogs index` also helps relate those dialogs to Git worktrees.
-`ai.resume` resolves a name, then starts the chosen harness with its
-dialog ID and selected launch directory.
+`ai.resume` resolves an exact ID, full name or copied NAME cell,
+then starts the chosen harness with its dialog ID and launch cwd.
 See [the package guide](../docs/aiskillz.md#install-and-load) to
 install it into the Python environment used by your shell or app.
 Xonsh is the primary shell integration; Bash can use the installed

@@ -419,9 +419,13 @@ terminal control characters; JSON/Python keep the original names.
 
 `ai.resume NAME_OR_ID` accepts either a dialog name or its exact ID
 and launches the matching harness. Exact IDs take precedence over
-names when both match. A copied 36-character NAME ending in `…` works
-when it identifies one dialog. The lookup reads the same saved
-dialog records as `ai.dlogs`. Inspect the choice first:
+names when both match. Otherwise the selector matches full names and
+copied NAME cells from `ai.dlogs`. The table replaces controls and
+collapses whitespace before shortening long names to 36 characters.
+A literal name can look identical to another row's shortened label,
+including its final `…`. In that case, narrow the search or use the
+exact ID; resume never chooses between matching names by recency.
+Inspect the choice first:
 
 ```xsh
 ai.resume 'xharness_w_codex' --dry-run

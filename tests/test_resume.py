@@ -19,7 +19,10 @@ from aiskillz import (
     ResumeTarget,
     _resume,
 )
-from aiskillz.cli import resume_main
+from aiskillz.cli import (
+    format_dialog_table,
+    resume_main,
+)
 
 
 @pytest.mark.parametrize(
@@ -101,11 +104,13 @@ def test_resume_id_precedes_name_and_refuses_id_collisions(
     '''
     Treating every selector as a name could launch the wrong dialog.
 
-    - Give one dialog an ID that another uses as its name.
-    - The CLI dry run must select the exact ID.
-    - Then add a cross-harness ID collision: refuse it until a
-      harness filter narrows the result.
-    - A conflicting --id must fail instead of falling back to a name.
+    - Give one dialog an ID that another uses as its name. The CLI
+      dry run must select the exact ID.
+
+    - A conflicting `--id` must fail rather than fall back to a name.
+
+    - Add a cross-harness ID collision: refuse it until a harness
+      filter narrows the result.
 
     '''
     rows: list[dict] = [
@@ -412,6 +417,131 @@ def test_copied_short_name_must_identify_one_dialog(
     })
     with pytest.raises(ValueError, match='ambiguous'):
         _resume.resume_target(label)
+
+
+@pytest.mark.parametrize(
+    'suffix', ['', 'x' * 30], ids=['normalized', 'truncated'],
+)
+def test_rendered_selector_ignores_raw_prefix_lookalikes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+) -> None:
+    '''
+    Resolve the actual NAME cell after whitespace normalization.
+
+    - A tab and a newline used to hide the saved title from raw
+      prefix matching. With a long suffix, the shorter lookalike
+      alone matched the retained 35 characters and won instead.
+
+    - Render one row so its final line is just the name. Check the
+      short label and the 36-character truncated label separately.
+
+    - Add the lookalike only for the truncated case. Both the full
+      saved name and the copied label must keep the original ID.
+
+    '''
+    original: str = ' Build\t\n plan' + suffix
+    row: dict[str, str] = {
+        'name': original,
+        'id': 'saved',
+        'harness': 'claude',
+        'cwd': str(tmp_path),
+    }
+    rows: list[dict[str, str]] = [row]
+    label: str = format_dialog_table(sessions=rows).splitlines()[-1]
+    if suffix:
+        assert label == 'Build plan' + 'x' * 25 + '…'
+        rows.append({
+            **row,
+            'id': 'shorter',
+            'name': label[:-1],
+        })
+
+    else:
+        assert label == 'Build plan'
+
+    monkeypatch.setattr(
+        _resume.dialogs, 'list_dialogs', Mock(return_value=rows),
+    )
+    assert _resume.resume_target(name=label)['id'] == 'saved'
+    assert _resume.resume_target(name=original)['id'] == 'saved'
+    assert row['name'] == original
+
+
+@pytest.mark.parametrize(
+    'length', [10, 35], ids=['normalized', 'literal-ellipsis'],
+)
+def test_rendered_collision_never_launches_a_name_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    length: int,
+) -> None:
+    '''
+    Refuse ambiguous table labels unless an exact ID wins.
+
+    - The short title loses a tab; the long title loses its tail
+      after 35 characters. Another dialog literally owns that label,
+      including the ellipsis in the long case. Exact name priority
+      used to silently choose the second dialog.
+
+    - Copy the first row's label. The CLI must fail before launch,
+      but an explicit ID filter can select either name match.
+
+    - Add a dialog whose ID equals the label. That ID wins even
+      over the literal name. A conflicting filter must not fall
+      through to a name match.
+
+    '''
+    prefix: str = 'x' * length
+    first: dict[str, str] = {
+        'name': prefix + '\tmore',
+        'id': 'first',
+        'harness': 'claude',
+        'cwd': str(tmp_path),
+    }
+    label: str = format_dialog_table(
+        sessions=[first],
+    ).splitlines()[-1]
+    rows: list[dict[str, str]] = [first, {
+        **first,
+        'name': label,
+        'id': 'literal',
+    }]
+    monkeypatch.setattr(
+        _resume.dialogs, 'list_dialogs', Mock(return_value=rows),
+    )
+    monkeypatch.setattr(
+        _resume.WktLookup, 'roots', Mock(return_value=set()),
+    )
+    launch: Mock = Mock()
+    monkeypatch.setattr('aiskillz.cli.subprocess.run', launch)
+    monkeypatch.setattr(
+        'aiskillz.cli.shutil.which',
+        Mock(return_value='/bin/claude'),
+    )
+    failure: pytest.ExceptionInfo[SystemExit]
+    with pytest.raises(SystemExit) as failure:
+        resume_main(argv=[label])
+
+    assert failure.value.code == 1
+    assert 'ambiguous' in capsys.readouterr().err
+    launch.assert_not_called()
+    dialog_id: str
+    for dialog_id in ('first', 'literal'):
+        assert _resume.resume_target(
+            name=label, dialog_id=dialog_id,
+        )['id'] == dialog_id
+
+    rows.append({
+        **first,
+        'name': 'ID match',
+        'id': label,
+    })
+    assert _resume.resume_target(name=label)['name'] == 'ID match'
+    with pytest.raises(ValueError, match='No dialog matching'):
+        _resume.resume_target(name=label, dialog_id='first')
 
 
 @pytest.mark.parametrize(
