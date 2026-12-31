@@ -71,18 +71,20 @@ class WktIndexer:
         '''
         Suggest WKTs for dialogs without a saved relation.
 
-        - Read verified Git WKTs and the current relations.json
-          digest.
-        - Prefer existing saved relations by leaving those dialogs
-          alone.
-        - Gather owner evidence, then inspect only repository-scoped
-          dialogs.
+        - Read verified Git WKTs and the current `relations.json`
+          digest. Existing saved relations stay unchanged.
+
+        - Gather owner evidence, then pass only unconfirmed dialogs
+          in this repository to `inspect_paths()` for history.
+
         - One matching WKT is ready; several require a human
-          --choose. No matching WKT leaves a scoped dialog in
+          `--choose`. No matching WKT leaves a scoped dialog in
           `unresolved`.
+
         - Return schema-1 entries, evidence, warnings, confirmed
-          count and base_sha256 for `apply_wkt_preview()` to check
-          later.
+          count and `base_sha256` for `apply_wkt_preview()` to
+          check later.
+
         - Copy the supplied warnings list; do not mutate a caller's
           list or write any preview, relation or ownership file.
 
@@ -92,6 +94,7 @@ class WktIndexer:
         # list.
         if warnings is None:
             warnings = []
+
         else:
             warnings = list(warnings)
 
@@ -135,6 +138,7 @@ class WktIndexer:
                 key: tuple[str, str] = state.identity(dialog)
                 if key in confirmed:
                     continue
+
                 candidates.setdefault(key, {}).setdefault(
                     root, set(),
                 ).add(source)
@@ -174,43 +178,56 @@ class WktIndexer:
                 root: Path
                 inside: bool = (
                     observed_path.is_absolute()
-                    and any(
+                    and
+                    any(
                         observed_path.resolve().is_relative_to(root)
                         for root in repo_roots
                     )
                 )
-                if inside and observed_path.exists():
+                if (
+                    inside
+                    and
+                    observed_path.exists()
+                ):
                     location: tuple[str, ...] = checkout_location(
-                        str(observed_path.resolve()),
+                        cwd=str(observed_path.resolve()),
                     )
                     inside = (
                         len(location) == 3
-                        and Path(location[2]).resolve() == common
+                        and
+                        Path(location[2]).resolve() == common
                     )
 
                 scoped_paths[observed] = inside
 
             return scoped_paths[observed]
 
+        # Filter before reading history. Confirmed relations cannot
+        # acquire new evidence, even if their saved cwd still fits.
+        scoped: list[dict] = []
         record: dict
-        scoped: list[dict] = [
-            record for record in dialogs
+        for record in dialogs:
+            key = state.identity(record)
+            if key in confirmed:
+                continue
+
             if (
-                state.identity(record) in candidates
-                or belongs(record.get('cwd', ''))
-            )
-        ]
+                key in candidates
+                or
+                belongs(observed=record.get('cwd', ''))
+            ):
+                scoped.append(record)
+
         history: dict[tuple[str, str], set[str]] = {}
-        if inspect_paths:
+        if scoped and inspect_paths:
             history = inspect_paths(scoped, warnings)
+
         unresolved: list[dict] = []
         # Prefer the most specific registered root when WKTs nest.
         roots: list[str] = sorted(inventory, key=len, reverse=True)
         record: dict
         for record in scoped:
             key = state.identity(record)
-            if key in confirmed:
-                continue
             cwd: str = record.get('cwd', '')
             observed: str
             for observed in {
@@ -219,6 +236,7 @@ class WktIndexer:
             }:
                 if not belongs(observed):
                     continue
+
                 observed_path: Path = Path(observed).resolve()
                 root: str
                 for root in roots:
@@ -226,6 +244,7 @@ class WktIndexer:
                         source = 'structured-cwd-or-tool-workdir'
                         if observed == cwd:
                             source = 'saved-cwd'
+
                         candidates.setdefault(key, {}).setdefault(
                             root, set(),
                         ).add(source)
@@ -234,7 +253,8 @@ class WktIndexer:
             p: Path
             if (
                 key not in candidates
-                and Path(cwd).is_absolute()
+                and
+                Path(cwd).is_absolute()
                 and
                 any(Path(cwd).is_relative_to(p) for p in repo_roots)
             ):

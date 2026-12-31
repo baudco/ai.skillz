@@ -25,7 +25,10 @@ import tempfile
 import unittest
 import pytest
 from pytest import ExceptionInfo
-from unittest.mock import patch
+from unittest.mock import (
+    Mock,
+    patch,
+)
 
 from aiskillz import (
     list_wkt_relations,
@@ -753,6 +756,90 @@ class DialogIndexTests(unittest.TestCase):
                 self.assertFalse((
                     self.repo / '.ai/state/dialogs/relations.json'
                 ).exists())
+
+    def test_invalid_utf8_keeps_neighboring_history(self) -> None:
+        '''
+        Preserve WKT evidence on both sides of corrupt JSONL bytes.
+
+        - Text iteration decoded a whole buffer before the JSON
+          handler ran, aborting the entire preview for one bad line.
+
+        - Give Codex and Claude logs two distinct worktrees around
+          invalid UTF-8. Saved cwd is main, so only history can
+          produce either candidate.
+
+        - Both dialogs must remain ambiguous, not silently lose a
+          candidate or require rewriting the damaged logs.
+
+        '''
+        self.add(harness='codex', did=self.cx_id, cwd=self.repo)
+        self.add(harness='claude', did='other', cwd=self.repo)
+        dialog_id: str = self.cx_id
+        paths: tuple[Path, Path] = (
+            self.cx / 'sessions' / f'rollout-{dialog_id}.jsonl',
+            self.cld / 'projects/project/other.jsonl',
+        )
+        raw: bytes = (
+            json.dumps({'cwd': str(self.first)}).encode()
+            + b'\n\xff\n'
+            + json.dumps({'cwd': str(self.second)}).encode()
+            + b'\n'
+        )
+        path: Path
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(raw)
+
+        plan: dict = preview(path=str(self.repo))
+        entry: dict
+        self.assertEqual(
+            {entry['id'] for entry in plan['entries']},
+            {self.cx_id, 'other'},
+        )
+        for entry in plan['entries']:
+            self.assertEqual(entry['status'], 'ambiguous')
+            candidate: dict
+            self.assertEqual({
+                candidate['worktree']
+                for candidate in entry['candidates']
+            }, {str(self.first), str(self.second)})
+
+        for path in paths:
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_confirmed_dialog_skips_history(self) -> None:
+        '''
+        Do not inspect logs for an already recorded dialog.
+
+        - Filtering after history inspection still exposed previews
+          to failures in logs whose evidence could never be used.
+
+        - Record one of two in-scope dialogs. Only the other ID may
+          reach the history reader. Once both are confirmed there
+          must be no history read, even an empty scan.
+
+        '''
+        self.add(harness='claude', did='saved', cwd=self.repo)
+        self.add(harness='claude', did='pending', cwd=self.repo)
+        record(
+            repo=str(self.repo), harness='claude',
+            dialog_id='saved', wkt=str(self.first),
+        )
+        inspect: Mock
+        with patch(
+            'aiskillz.dialogs._api.observations', return_value={},
+        ) as inspect:
+            plan: dict = preview(path=str(self.repo))
+            self.assertEqual(plan['confirmed'], 1)
+            inspect.assert_called_once_with([self.dialogs[1]], [])
+            record(
+                repo=str(self.repo), harness='claude',
+                dialog_id='pending', wkt=str(self.second),
+            )
+            inspect.reset_mock()
+            plan = preview(path=str(self.repo))
+            self.assertEqual(plan['confirmed'], 2)
+            inspect.assert_not_called()
 
     def test_cross_harness_structured_history(self) -> None:
         '''

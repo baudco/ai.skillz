@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 import sqlite3
 from collections.abc import Iterator
-from typing import TextIO
+from typing import BinaryIO
 
 
 # Codex rollout filenames end with a UUID, not a truncated display
@@ -73,7 +73,9 @@ def structured_paths(event: dict) -> Iterator[str]:
             ):
                 continue
             try:
-                args: dict = json.loads(block.get('arguments', '{}'))
+                args: object = json.loads(
+                    block.get('arguments', '{}'),
+                )
             except (
                 ValueError,
                 TypeError,
@@ -100,27 +102,34 @@ def jsonl_paths(path: Path, dialog_id: str) -> Iterator[str]:
 
     - `observations()` chooses the file by ID before calling this
       reader.
-    - Skip partial/malformed JSON, non-object events and explicit
-      sessionId values that disagree with `dialog_id`.
-    - Delegate recognized fields to `structured_paths()`.
-    - Yield strings only; titles and prompt bodies are not exported.
-    - Read/decode failures propagate to `observations()`, which owns
-      preview warnings. This helper neither records nor applies a
-      WKT.
+
+    - Skip invalid UTF-8, partial JSON, non-object events and
+      explicit `sessionId` values that disagree with `dialog_id`.
+
+    - Delegate to `structured_paths()` and yield strings only;
+      titles and prompt bodies are not exported.
+
+    - File errors propagate to `observations()` for preview warnings.
+      This helper neither records nor applies a WKT.
 
     '''
-    stream: TextIO
-    with path.open() as stream:
-        line: str
+    # A text stream can decode the next damaged line before it
+    # yields the current valid one. Decode one byte line at a time.
+    stream: BinaryIO
+    with path.open(mode='rb') as stream:
+        line: bytes
         for line in stream:
             try:
-                event: dict = json.loads(line)
+                event: object = json.loads(line.decode('utf-8'))
             except ValueError:
                 continue
+
             if not isinstance(event, dict):
                 continue
+
             if event.get('sessionId', dialog_id) != dialog_id:
                 continue
+
             yield from structured_paths(event)
 
 
@@ -180,20 +189,25 @@ def observations(
         ids: set[str] = {
             row['id'] for row in dialogs if row['harness'] == harness
         }
+        if not ids:
+            continue
+
         path: Path
         for path in base.glob(pattern):
             # Codex rollout basenames end in the full thread UUID.
             did: str = path.stem
             if harness == 'codex':
                 did = path.stem[-_CODEX_ROLLOUT_ID_LENGTH:]
+
             if did not in ids:
                 continue
+
             try:
                 result.setdefault((
                     harness,
                     did,
                 ), set()).update(
-                    jsonl_paths(path, did),
+                    jsonl_paths(path=path, dialog_id=did),
                 )
             except OSError as error:
                 path_text: str = str(path)
@@ -201,6 +215,7 @@ def observations(
                     f'Could not read transcript: {path_text!r}; '
                     f'{error}',
                 )
+
     data: Path = Path(os.environ.get(
         'XDG_DATA_HOME', str(Path.home() / '.local/share'),
     )).expanduser()
@@ -218,8 +233,10 @@ def observations(
     ):
         if not oc_ids:
             break
+
         if not database.is_file():
             continue
+
         try:
             connection: sqlite3.Connection
             with closing(sqlite3.connect(
@@ -237,6 +254,7 @@ def observations(
                 }
                 if 'message' not in tables:
                     continue
+
                 did: str
                 for did in oc_ids:
                     raw: str
@@ -246,9 +264,10 @@ def observations(
                         (did,),
                     ):
                         try:
-                            event: dict = json.loads(raw)
+                            event: object = json.loads(raw)
                         except ValueError:
                             continue
+
                         if isinstance(event, dict):
                             result.setdefault(
                                 (
@@ -256,10 +275,12 @@ def observations(
                                     did,
                                 ), set(),
                             ).update(structured_paths(event))
+
         except sqlite3.Error as error:
             database_text: str = str(database)
             warnings.append(
                 f'Could not read message cwd: {database_text!r}; '
                 f'{error}',
             )
+
     return result

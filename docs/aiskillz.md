@@ -752,8 +752,11 @@ one-WKT-per-dialog file format.
 - OpenCode message rows (`path.cwd` inside the message's JSON data,
   recording the directory associated with that message).
 
-`--no-logs` uses only saved `cwd` and old owner files. Unreadable
-harness data is listed under `Warning:`. Missing logs or removed
+History inspection skips dialogs already recorded in this repo.
+Invalid UTF-8 or JSON in one log line does not hide other lines.
+`--no-logs` uses only saved `cwd` and old owner files for evidence;
+Claude discovery may still need its logs to read metadata. Unreadable
+harness files are listed under `Warning:`. Missing logs or removed
 worktrees can leave dialogs under `Unresolved`; those have no
 recoverable WKT relation in this run. Existing archive/source filters
 from dialog listing still apply.
