@@ -16,7 +16,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable
 from typing import TextIO
@@ -27,6 +29,7 @@ from aiskillz import (
     name2id,
     list_dialogs,
     get_dialog,
+    preview_wkt_relations,
 )
 from aiskillz.cli import main
 from aiskillz.dialogs._readers import (
@@ -442,6 +445,198 @@ class HarnessStoresTests(unittest.TestCase):
             '\n'.join(json.dumps(e) for e in events) + '\n'
         )
         return path
+
+    @unittest.skipUnless(shutil.which('git'), 'git unavailable')
+    def test_invalid_opencode_time_isolates_one_store(self) -> None:
+        '''
+        Reject an invalid OpenCode timestamp without losing Claude.
+
+        - A text `time_updated` on an archived duplicate raised
+          `TypeError` during comparison. Skipping it would risk
+          reviving the other database's visible copy of `ses_a`.
+          Put the corrupt row first and last in database order.
+
+        - A lone visible row bypasses comparisons. Reject NULL and
+          infinity before converting milliseconds to seconds too.
+
+        - Require `ValueError` on direct lookup. A real preview
+          must escape the bad value, identify its database and ID,
+          and still list Claude in the main checkout as unresolved.
+
+        '''
+        subprocess.run(
+            ['git', 'init', '-q', str(self.repo)], check=True,
+        )
+        self.seed_claude()
+        self.seed_oc()
+        stable: Path = self.oc / 'opencode-stable.db'
+        regular: Path = self.oc / 'opencode.db'
+        original: bytes = stable.read_bytes()
+        damaged: str = 'bad\n\x1b[31m'
+        database: Path
+        updated: str|float|None
+        for database, updated in (
+            (regular, damaged),
+            (stable, damaged),
+            (stable, None),
+            (regular, float('inf')),
+        ):
+            with self.subTest(database=database, updated=updated):
+                sibling: Path = (
+                    regular if database == stable else stable
+                )
+                archived: int|None = None
+                if updated == damaged:
+                    sibling.write_bytes(original)
+                    archived = 9000
+
+                else:
+                    sibling.unlink(missing_ok=True)
+
+                database.write_bytes(original)
+                connection: sqlite3.Connection
+                with closing(
+                    sqlite3.connect(database),
+                ) as connection:
+                    connection.execute(
+                        'DELETE FROM session WHERE id != ?',
+                        ('ses_a',),
+                    )
+                    connection.execute(
+                        'UPDATE session SET time_updated = ?, '
+                        'time_archived = ?', (updated, archived),
+                    )
+                    connection.commit()
+
+                with self.assertRaisesRegex(
+                    ValueError, 'time_updated',
+                ):
+                    list_dialogs(path=self.repo, harness='oc')
+
+                plan: dict = preview_wkt_relations(
+                    path=str(self.repo), logs=False,
+                )
+                warning: str
+                message: str = next(
+                    warning for warning in plan['warnings']
+                    if warning.startswith('opencode:')
+                )
+                self.assertIn(repr(str(database)), message)
+                self.assertIn(repr('ses_a'), message)
+                self.assertIn(repr(updated), message)
+                self.assertTrue(message.isprintable())
+                self.assertEqual(plan['unresolved'], [{
+                    'harness': 'claude',
+                    'id': 'claude-id',
+                    'name': 'Shared',
+                }])
+
+    def test_newest_opencode_row_controls_visibility(self) -> None:
+        '''
+        Apply scope and visibility to the newest OpenCode record.
+
+        - Per-database filters used to discard a newer archived,
+          relocated or child row before comparing updates. An older
+          visible copy of the same ID then reappeared.
+
+        - Write the same three IDs in both timestamp orders. On a
+          tie the stable database still wins. Only the winning rows
+          change eligibility. Their 2000 ms timestamp must become
+          2 seconds in public records.
+
+        - The old cwd must have no default matches. Widen each
+          filter separately and require the corresponding new row,
+          never the old title or timestamp. Keep both files intact.
+
+        '''
+        local: str = str(self.repo)
+        moved: str = str(self.root)
+        names: tuple[str, str] = (
+            'opencode.db',
+            'opencode-stable.db',
+        )
+        latest: str
+        for latest in (*names, 'tie'):
+            with self.subTest(latest=latest):
+                before: dict[Path, bytes] = {}
+                name: str
+                for name in names:
+                    database: Path = self.oc / name
+                    database.unlink(missing_ok=True)
+                    new: bool = name == latest
+                    timestamp: int = 2000 if new else 1000
+                    if latest == 'tie':
+                        timestamp = 2000
+                        new = name == 'opencode-stable.db'
+
+                    title: str = 'current' if new else 'old'
+                    connection: sqlite3.Connection
+                    with closing(
+                        sqlite3.connect(database),
+                    ) as connection:
+                        connection.execute(
+                            'CREATE TABLE session (id, title, '
+                            'directory, parent_id, time_updated, '
+                            'time_archived)',
+                        )
+                        connection.executemany(
+                            'INSERT INTO session '
+                            'VALUES (?, ?, ?, ?, ?, ?)',
+                            [
+                                (
+                                    'archived', title, local,
+                                    None, timestamp,
+                                    3000 if new else None,
+                                ),
+                                (
+                                    'moved', title,
+                                    moved if new else local,
+                                    None, timestamp, None,
+                                ),
+                                (
+                                    'child', title, local,
+                                    'parent' if new else None,
+                                    timestamp, None,
+                                ),
+                            ],
+                        )
+                        connection.commit()
+
+                    before[database] = database.read_bytes()
+
+                self.assertEqual(list_dialogs(
+                    path=local, harness='oc',
+                ), [])
+                self.assertIsNone(get_dialog(
+                    dialog_id='archived', harness='oc',
+                ))
+                expected: str
+                rows: list[dict]
+                for expected, rows in (
+                    ('archived', list_dialogs(
+                        path=local, harness='oc',
+                        include_archived=True,
+                    )),
+                    ('moved', list_dialogs(
+                        path=moved, harness='oc',
+                    )),
+                    ('child', list_dialogs(
+                        path=local, harness='oc', all_sources=True,
+                    )),
+                ):
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(rows[0]['id'], expected)
+                    self.assertEqual(rows[0]['name'], 'current')
+                    self.assertEqual(rows[0]['updated_at'], 2)
+                    self.assertEqual(
+                        rows[0]['archived'], expected == 'archived',
+                    )
+                    self.assertNotIn('parent_id', rows[0])
+
+                for database in before:
+                    self.assertEqual(
+                        database.read_bytes(), before[database],
+                    )
 
     def test_oc_scope_parent_filter_and_legacy_json(self) -> None:
         '''

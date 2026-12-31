@@ -9,6 +9,7 @@ Offline readers for harness-owned session metadata.
 
 from contextlib import closing
 import json
+import math
 from os import stat_result
 from typing import BinaryIO
 from pathlib import Path
@@ -119,19 +120,28 @@ def opencode_sessions(
     '''
     Read OpenCode dialogs from SQLite or its older JSON layout.
 
-    - Prefer available opencode.db/opencode-stable.db databases; keep
-      the newest row per dialog ID across them.
-    - Use storage/session JSON only when neither database exists.
+    - Keep the newest `session` row per ID across `opencode.db` and
+      `opencode-stable.db`. The latter wins equal timestamps.
+
+    - Require finite numeric `session.time_updated` values before
+      comparing or filtering SQLite rows. Raise `ValueError` rather
+      than guessing which copy is current. `preview_wkt_relations()`
+      reports this store failure and continues with other harnesses.
+
+    - Use `storage/session` JSON only when neither database exists.
+
     - Filter exact saved cwd, child sources and archive state in both
       formats. `include_archived` widens manual WKT recording.
-    - Convert millisecond timestamps to the public seconds
-      convention.
+
+    - Convert millisecond timestamps to seconds for the public API.
+
     - Skip malformed legacy records; database and file-read errors
       propagate rather than pretending a store is empty.
+
     - All connections are read only and bounded by the busy timeout.
 
     '''
-    rows: dict[str, dict] = {}
+    latest: dict[str, sqlite3.Row] = {}
     p: Path
     databases: list[Path] = [
         p
@@ -154,41 +164,82 @@ def opencode_sessions(
             connection.row_factory = sqlite3.Row
             query: str = (
                 'SELECT id, title, directory, time_updated, '
-                'time_archived '
-                'FROM session WHERE 1 = 1'
+                'time_archived, parent_id FROM session'
             )
-            if not include_archived:
-                query += ' AND time_archived IS NULL'
-            parameters: list[str] = []
-            if cwd is not None:
-                query += ' AND directory = ?'
-                parameters.append(cwd)
-            if not all_sources:
-                query += ' AND parent_id IS NULL'
             row: sqlite3.Row
-            for row in connection.execute(query, parameters):
-                title: object = row['title']
+            for row in connection.execute(query):
+                session_id: str = row['id']
+                updated_ms: object = row['time_updated']
                 if (
-                    not isinstance(title, str)
+                    not isinstance(updated_ms, (
+                        int,
+                        float,
+                    ))
                     or
-                    not title
+                    not math.isfinite(updated_ms)
                 ):
-                    title = '(untitled)'
-                item: dict = {
-                    'harness': 'opencode',
-                    'id': row['id'],
-                    'name': title,
-                    'cwd': row['directory'],
-                    'source': 'opencode',
-                    'updated_at': (
-                        row['time_updated']
-                        / _MILLISECONDS_PER_SECOND
-                    ),
-                    'archived': row['time_archived'] is not None,
-                }
-                old: dict = rows.get(item['id'], {})
-                if item['updated_at'] >= old.get('updated_at', 0):
-                    rows[item['id']] = item
+                    database_text: str = str(database)
+                    raise ValueError(
+                        f'Invalid OpenCode session.time_updated: '
+                        f'{updated_ms!r}; expected finite '
+                        f'milliseconds, database={database_text!r}, '
+                        f'id={session_id!r}'
+                    )
+
+                # Filtering either database first can resurrect an
+                # old copy when the newer row is no longer eligible.
+                previous: sqlite3.Row|None = latest.get(session_id)
+                if (
+                    previous is None
+                    or
+                    updated_ms >= previous['time_updated']
+                ):
+                    latest[session_id] = row
+
+    dialogs: dict[str, dict[str, str|float|bool]] = {}
+    row: sqlite3.Row
+    for row in latest.values():
+        archived: bool = row['time_archived'] is not None
+        if (
+            not include_archived
+            and
+            archived
+        ):
+            continue
+
+        if (
+            cwd is not None
+            and
+            row['directory'] != cwd
+        ):
+            continue
+
+        if (
+            not all_sources
+            and
+            row['parent_id'] is not None
+        ):
+            continue
+
+        title: object = row['title']
+        if (
+            not isinstance(title, str)
+            or
+            not title
+        ):
+            title = '(untitled)'
+
+        dialogs[row['id']] = {
+            'harness': 'opencode',
+            'id': row['id'],
+            'name': title,
+            'cwd': row['directory'],
+            'source': 'opencode',
+            'updated_at': (
+                row['time_updated'] / _MILLISECONDS_PER_SECOND
+            ),
+            'archived': archived,
+        }
 
     if not databases:
         path: Path
@@ -203,8 +254,10 @@ def opencode_sessions(
                 UnicodeDecodeError,
             ):
                 continue
+
             if not isinstance(entry, dict):
                 continue
+
             dialog_id: object = entry.get('id')
             directory: object = entry.get('directory')
             timing: object = entry.get('time', {})
@@ -220,6 +273,7 @@ def opencode_sessions(
                 not isinstance(timing, dict)
             ):
                 continue
+
             updated: object = timing.get('updated', 0)
             if (
                 not isinstance(updated, (
@@ -230,32 +284,37 @@ def opencode_sessions(
                 isinstance(updated, bool)
             ):
                 continue
+
             if (
                 cwd is not None
                 and
                 directory != cwd
             ):
                 continue
+
             if (
                 not all_sources
                 and
                 entry.get('parentID')
             ):
                 continue
+
             if (
                 not include_archived
                 and
                 timing.get('archived')
             ):
                 continue
-            title: object = entry.get('title')
+
+            title = entry.get('title')
             if (
                 not isinstance(title, str)
                 or
                 not title
             ):
                 title = '(untitled)'
-            rows[dialog_id] = {
+
+            dialogs[dialog_id] = {
                 'harness': 'opencode',
                 'id': dialog_id,
                 'name': title,
@@ -265,7 +324,7 @@ def opencode_sessions(
                 'archived': bool(timing.get('archived')),
             }
 
-    return list(rows.values())
+    return list(dialogs.values())
 
 
 def claude_sessions(

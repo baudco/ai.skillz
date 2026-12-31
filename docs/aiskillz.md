@@ -539,6 +539,9 @@ same harness stores as the discovery APIs.
 - Storage: read-only `opencode.db` or `opencode-stable.db` under
   `$XDG_DATA_HOME/opencode`; default `~/.local/share/opencode`.
   `OPENCODE_DATA_DIR` overrides this location.
+- When both databases contain the same ID, the newest `time_updated`
+  wins before cwd, child and archive filters. On a tie, prefer
+  `opencode-stable.db`. Filtering never revives an older copy.
 - Without a DB: read legacy `storage/session/*/*.json` files.
   When SQLite exists, do not merge old JSON copies into it.
 - Legacy JSON scalars and arrays: skip these non-record values.
