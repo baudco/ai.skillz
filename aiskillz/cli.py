@@ -617,12 +617,18 @@ def index_main(argv: list[str]) -> int:
         if args.apply:
             if not args.sha256:
                 parser.error('--apply requires --sha256')
+
             if args.worktree:
                 parser.error('--worktree requires --record')
+
             changed: int = dialogs.apply_wkt_preview(
-                args.repo, args.apply, args.sha256, args.choose,
+                repo=args.repo,
+                path=args.apply,
+                digest=args.sha256,
+                choose=args.choose,
             )
             print('WKT relations written:', changed)
+
         elif args.record:
             if (
                 not args.worktree
@@ -632,6 +638,7 @@ def index_main(argv: list[str]) -> int:
                 args.choose
             ):
                 parser.error('--record requires only --worktree')
+
             harness: str
             selector: str
             harness, selector = args.record
@@ -639,6 +646,7 @@ def index_main(argv: list[str]) -> int:
             harness_label: str = repr(harness)
             if harness != canonical:
                 harness_label += f' ({canonical})'
+
             records: list[dict] = dialogs.list_dialogs(
                 path=None, harness=canonical, all_sources=True,
                 include_archived=True,
@@ -652,6 +660,7 @@ def index_main(argv: list[str]) -> int:
                     row for row in records
                     if row['name'] == selector
                 ]
+
             if not matches:
                 raise ValueError(
                     f'No saved dialog with name or ID {selector!r} '
@@ -670,10 +679,13 @@ def index_main(argv: list[str]) -> int:
 
             selected: dict = matches[0]
             changed = dialogs.record_wkt_relation(
-                args.repo, selected['harness'], selected['id'],
-                args.worktree,
+                repo=args.repo,
+                harness=selected['harness'],
+                dialog_id=selected['id'],
+                wkt=args.worktree,
             )
             print('WKT relations written:', changed)
+
         else:
             if (
                 args.sha256

@@ -239,12 +239,14 @@ def identity(record: dict) -> tuple[str, str]:
     '''
     Validate and return a persisted `(harness, id)` relation key.
 
-    - Preview grouping, relation validation and WktLookup use this to
-      distinguish the same opaque ID under different harnesses.
+    - Preview grouping, relation validation and `WktLookup` use this
+      to distinguish the same opaque ID under different harnesses.
+
     - Require canonical harness names and a nonempty string ID; IDs
       need not be UUIDs. Normalize CLI aliases separately.
-    - Raise ValueError with the rejected field's value on invalid
-      data.
+
+    - Raise `ValueError` with the rejected field and include the
+      harness for invalid IDs.
 
     '''
     harness: object = record.get('harness')
@@ -258,14 +260,19 @@ def identity(record: dict) -> tuple[str, str]:
             f'Invalid dialog harness {harness!r}; expected '
             f'codex, opencode or claude',
         )
+
     if not isinstance(dialog_id, str):
         kind: str = type(dialog_id).__name__
         raise ValueError(
             f'Invalid dialog id: expected str, got {kind}; '
             f'value={dialog_id!r}, harness={harness!r}',
         )
+
     if not dialog_id:
-        raise ValueError('Invalid dialog id: empty string')
+        raise ValueError(
+            f'Invalid dialog id: empty string; harness={harness!r}'
+        )
+
     return harness, dialog_id
 
 
@@ -309,8 +316,12 @@ def update(
     guard: Path = directory / 'write.guard'
     try:
         guard.mkdir(mode=PRIVATE_STATE_MODE)
-    except FileExistsError:
-        raise ValueError('Dialog index is locked: ' + str(guard))
+    except FileExistsError as error:
+        guard_text: str = str(guard)
+        raise ValueError(
+            f'Dialog index is locked: {guard_text!r}'
+        ) from error
+
     temporary: Path = guard / 'relations.json'
     owner: Path = guard / 'writer.json'
     try:
@@ -346,8 +357,14 @@ def update(
                 )
             current[key] = record
             changed += 1
-        if not changed and additions:
+
+        if (
+            not changed
+            and
+            additions
+        ):
             return 0
+
         if (
             expected is not None
             and
@@ -357,16 +374,20 @@ def update(
                 f'WKT relations changed; preview again: '
                 f'expected={expected!r}, actual={digest!r}'
             )
+
         if not changed:
             return 0
+
         data['records'] = list(current.values())
         stream: TextIO
         with temporary.open('x') as stream:
             stream.write(encode(data).decode())
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, directory / 'relations.json')
+
+        os.replace(src=temporary, dst=directory / 'relations.json')
         return changed
+
     finally:
         temporary.unlink(missing_ok=True)
         owner.unlink(missing_ok=True)

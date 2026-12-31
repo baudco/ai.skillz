@@ -96,23 +96,29 @@ def apply_wkt_preview(
     Record pairs from a human-reviewed, digest-pinned preview.
 
     Validation:
-    - `cli.index_main()` requires --apply and --sha256 before
+    - `cli.index_main()` requires `--apply` and `--sha256` before
       calling.
+
     - Check exact bytes, schema and common Git repository identity.
+
     - Recheck each selected WKT/private Git directory against the
-      current git.repository() inventory before any relation write.
+      current `git.repository()` inventory before any relation write.
 
     Selection:
     - Take single-candidate entries automatically.
+
     - Leave ambiguous entries alone unless `choose` supplies an exact
-      harness:ID=/path choice. Harness aliases are accepted.
+      `harness:ID=/path` choice. Require an absolute path even when
+      the caller's cwd is a candidate. Harness aliases are accepted.
+
     - Reject duplicate, unknown or out-of-proposal selections.
 
     Publication:
-    - `_relations.update()` checks base_sha256 under its writer guard
-      and refuses replacement of existing relations.
-    - Identical replay returns zero; otherwise return the write
-      count.
+    - `_relations.update()` checks `base_sha256` under its writer
+      guard and refuses replacement of existing relations.
+
+    - Return the write count, zero for an identical replay.
+
     - Leave the preview file and lifecycle owner metadata unchanged.
       Invalid or stale inputs raise for CLI reporting.
 
@@ -125,6 +131,7 @@ def apply_wkt_preview(
             f'Preview SHA-256 mismatch: file={path_text!r}; '
             f'expected={digest!r}, actual={actual_digest!r}'
         )
+
     data: dict = json.loads(raw)
     if not isinstance(data, dict):
         data_type: str = type(data).__name__
@@ -132,9 +139,10 @@ def apply_wkt_preview(
             f'Invalid preview object: file={path_text!r}, '
             f'type={data_type!r}'
         )
+
     common: Path
     inventory: dict[str, str]
-    common, inventory = repository(repo)
+    common, inventory = repository(path=repo)
     schema: object = data.get('schema')
     kind: object = data.get('kind')
     recorded_common: object = data.get('common_dir')
@@ -154,6 +162,7 @@ def apply_wkt_preview(
             f'common_dir={recorded_common!r}, '
             f'expected_common={common_text!r}'
         )
+
     entries: object = data.get('entries')
     if not isinstance(entries, list):
         raise ValueError(
@@ -161,12 +170,14 @@ def apply_wkt_preview(
             f'got {entries!r}; '
             f'file={path_text!r}'
         )
+
     expected: object = data.get('base_sha256')
     if not isinstance(expected, str):
         raise ValueError(
             f'Invalid preview base_sha256: expected str, '
             f'got {expected!r}; file={path_text!r}'
         )
+
     selections: dict[tuple[str, str], str] = {}
     selection: str
     for selection in choose:
@@ -179,6 +190,7 @@ def apply_wkt_preview(
                 f'Invalid dialog choice {selection!r}; '
                 f'expected HARNESS:ID=/absolute/worktree'
             ) from error
+
         harness: str
         dialog_id: str
         try:
@@ -188,6 +200,16 @@ def apply_wkt_preview(
                 f'Invalid dialog choice {selection!r}; '
                 f'expected HARNESS:ID=/absolute/worktree'
             ) from error
+
+        # Resolving first turns an empty target into the caller's
+        # cwd, which can itself be a candidate in this preview.
+        chosen: Path = Path(target)
+        if not chosen.is_absolute():
+            raise ValueError(
+                f'Invalid dialog choice {selection!r}; '
+                f'expected HARNESS:ID=/absolute/worktree'
+            )
+
         key: tuple[str, str] = (
             state.canonical_harness(harness),
             dialog_id,
@@ -196,7 +218,9 @@ def apply_wkt_preview(
             raise ValueError(
                 f'Duplicate dialog choice: {selection!r}'
             )
-        selections[key] = str(Path(target).expanduser().resolve())
+
+        selections[key] = str(chosen.resolve())
+
     additions: list[dict] = []
     entry: object
     for entry in entries:
@@ -221,7 +245,8 @@ def apply_wkt_preview(
                 )
             if (
                 not isinstance(candidate.get('worktree'), str)
-                or not isinstance(candidate.get('git_dir'), str)
+                or
+                not isinstance(candidate.get('git_dir'), str)
             ):
                 raise ValueError(
                     f'Invalid preview candidate paths: '

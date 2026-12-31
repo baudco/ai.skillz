@@ -726,12 +726,14 @@ and `experiment`, choose `feature` with:
 ai.dlogs index --apply @(proposal['path']) --sha256 @(proposal['sha256']) --choose 'oc:ses_example=/repos/demo/wkts/feature'
 ```
 
-The chosen WKT must be one of that dialog's paths in the preview
-JSON. `--apply` checks the preview checksum and current Git WKT
-registrations before saving relations. If `relations.json` changed
-since the preview was generated, create and review a new preview.
-Reapplying an already-saved pair changes nothing. Later `index`
-runs skip dialogs already recorded in `relations.json`.
+The chosen WKT must be an absolute path to one of that dialog's
+candidates in the preview JSON. Empty and relative choices never
+use the caller's working directory. `--apply` checks the preview
+checksum and current Git WKT registrations before saving relations.
+If `relations.json` changed since the preview was generated, create
+and review a new preview. Reapplying an already-saved pair changes
+nothing. Later `index` runs skip dialogs already recorded in
+`relations.json`.
 
 The current file format saves one worktree per dialog. Supporting
 `dialog -> set[WKT]` is a planned extension, including supervisor

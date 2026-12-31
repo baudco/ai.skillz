@@ -8,6 +8,7 @@ Backfill synthetic harness history without claiming worktree owners.
 '''
 
 from contextlib import (
+    chdir,
     closing,
     redirect_stderr,
     redirect_stdout,
@@ -393,8 +394,11 @@ class DialogIndexTests(unittest.TestCase):
 
         - Exercise invalid harness, non-string ID and empty ID cases
           independently.
+
         - Each error must identify the offending field and reason so
-          a user can repair metadata without guessing.
+          a user can repair metadata without guessing. An empty ID
+          cannot identify a dialog, so require the harness too.
+
         - Non-UUID opaque IDs remain valid.
 
         '''
@@ -403,16 +407,21 @@ class DialogIndexTests(unittest.TestCase):
                 'harness': 'wrong',
                 'id': 'ok',
             })
+
         with self.assertRaisesRegex(ValueError, 'id:.*str.*int'):
             identity({
                 'harness': 'codex',
                 'id': 123,
             })
-        with self.assertRaisesRegex(ValueError, 'id: empty'):
+
+        with self.assertRaisesRegex(
+            ValueError, 'id: empty.*harness=\'codex\'',
+        ):
             identity({
                 'harness': 'codex',
                 'id': '',
             })
+
         self.assertEqual(
             identity({
                 'harness': 'opencode',
@@ -957,17 +966,68 @@ class DialogIndexTests(unittest.TestCase):
             ['cld:cld-one=' + str(self.second)],
         ), 1)
 
+    def test_choice_cannot_inherit_the_callers_cwd(self) -> None:
+        '''
+        An ambiguous preview requires an absolute worktree choice.
+
+        - Resolving empty or relative input first could turn it into
+          a reviewed candidate merely because the shell was in it.
+
+        - Enter one candidate, with a sibling also in the preview.
+          Empty, dot and sibling-relative choices would all match
+          without validation. Reject each before publication.
+
+        - Pin a pre-existing unrelated assignment and the preview
+          bytes to catch any partial writes on refusal.
+
+        '''
+        record(
+            repo=str(self.repo), harness='claude',
+            dialog_id='saved', wkt=str(self.first),
+        )
+        self.add(harness='claude', did='choice', cwd=self.first)
+        log: Path = self.cld / 'projects/project/choice.jsonl'
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({'cwd': str(self.second)}))
+        plan: dict = preview(path=str(self.repo))
+        self.assertEqual(plan['entries'][0]['status'], 'ambiguous')
+        path: Path
+        digest: str
+        path, digest = save_preview(data=plan)
+        relations: Path = (
+            self.repo / '.ai/state/dialogs/relations.json'
+        )
+        before: bytes = relations.read_bytes()
+        pinned: bytes = path.read_bytes()
+        with chdir(self.first):
+            target: str
+            for target in ('', '.', '../second'):
+                choice: str = 'cld:choice=' + target
+                with self.subTest(target=target):
+                    with self.assertRaisesRegex(
+                        ValueError, 'absolute',
+                    ):
+                        apply_preview(
+                            repo=str(self.repo),
+                            path=path,
+                            digest=digest,
+                            choose=[choice],
+                        )
+
+                    self.assertEqual(relations.read_bytes(), before)
+                    self.assertEqual(path.read_bytes(), pinned)
+
     def test_malformed_choice_identifies_input_without_writes(
         self,
     ) -> None:
         '''
         Malformed --choose values hid behind tuple-unpacking errors.
 
-        - Create a real proposal and pin its exact bytes.
-        - Try values missing `=` or the harness/ID `:` separator.
+        - Pin a proposal's exact bytes. Try choices missing `=` or
+          the harness/ID `:` separator.
+
         - Require the rejected value and expected syntax in each
           error, with no relation write or preview mutation.
-        - Use disposable Git/harness fixtures; no real dialog starts.
 
         '''
         self.add('claude', 'choice-dialog', self.first)
